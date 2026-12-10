@@ -128,9 +128,9 @@ typedef struct {
 
 enum {   // row ids
     P_GAIN, P_MUTE, P_SIG,
-    O_GAIN, O_MUTE, O_LIMIT,
+    O_GAIN, O_MUTE, O_LIMIT, O_TRIM0, O_TRIM_LAST = O_TRIM0 + N_OUT - 1, O_DRC,
     M_INPUTS, M_OUTPUT, M_TV, M_USB, M_HW, M_NET, M_DISP, M_SAVE,
-    T_SPDIF, T_CLOCK, T_USBFS, T_TV, T_ARC, T_SAM, T_CEC, T_ARCEN,
+    T_SPDIF, T_FMT, T_CLOCK, T_USBFS, T_TV, T_ARC, T_SAM, T_CEC, T_ARCEN,
     D_BRIGHT, D_DIM,
     U_REC, U_PLAY, U_BITS, U_APPLY,
     H_CLOCK, H_ADCS, H_SCAN,
@@ -187,6 +187,14 @@ static void build_out_rows(void) {
         snprintf(r->value, sizeof r->value, "%.0f dBFS", (double)o->limit_db);
         r->vcol = C_WARN;
     }
+    for (int c = 0; c < (int)N_OUT; c++) {
+        char lbl[24];
+        snprintf(lbl, sizeof lbl, "Trim %s", mixer_out_labels[c]);
+        r = add(R_VALUE, O_TRIM0 + c, lbl);
+        snprintf(r->value, sizeof r->value, "%+.1f dB", (double)o->trim_db[c]);
+        if (o->trim_db[c] == 0.0f) r->vcol = C_DIM;
+    }
+    onoff(add(R_TOGGLE, O_DRC, "Dolby compression"), mixer.ac3_drc, C_OK);
 }
 
 static int count_present_adc(void) {
@@ -210,7 +218,9 @@ static void build_rows(void) {
         snprintf(r->value, sizeof r->value, "%s dB%s", db, mixer.out.mute ? ", muted" : "");
         if (mixer.out.mute) r->vcol = C_MUTE;
         r = add(R_LINK, M_TV, "S/PDIF & TV");
-        if (st.spdif_master) fmt_khz(r->value, sizeof r->value, st.fs);
+        if (st.spdif_master && st.spdif_fmt[0] && strcmp(st.spdif_fmt, "PCM") != 0)
+            snprintf(r->value, sizeof r->value, "%s", st.spdif_fmt);
+        else if (st.spdif_master) fmt_khz(r->value, sizeof r->value, st.fs);
         else if (st.tv) snprintf(r->value, sizeof r->value, "TV connected");
         else snprintf(r->value, sizeof r->value, "no signal");
         if (st.spdif_master) r->vcol = C_OK;
@@ -236,10 +246,16 @@ static void build_rows(void) {
         if (st.spdif_master) fmt_khz(r->value, sizeof r->value, st.fs);
         else snprintf(r->value, sizeof r->value, "%s", st.spdif_locked ? "locking" : "no signal");
         r->vcol = st.spdif_master ? C_OK : C_DIM;
+        if (st.spdif_master) {
+            r = add(R_INFO, T_FMT, "Format");
+            snprintf(r->value, sizeof r->value, "%s", st.spdif_fmt);
+            r->vcol = strcmp(st.spdif_fmt, "unsupported") == 0 ? C_WARN : C_TEXT;
+        }
         r = add(R_INFO, T_CLOCK, "Clock master");
         snprintf(r->value, sizeof r->value, "%s", st.spdif_master ? "S/PDIF" : "internal 48 kHz");
         r = add(R_INFO, T_USBFS, "USB audio");
-        snprintf(r->value, sizeof r->value, "%s", st.usb_ok ? "ok" : "off (not 48 kHz)");
+        snprintf(r->value, sizeof r->value, "%s",
+                 st.usb_ok ? (st.usb_resampling ? "ok, resampled" : "ok") : "off (not 44.1/48 kHz)");
         r->vcol = st.usb_ok ? C_TEXT : C_WARN;
         r = add(R_INFO, T_TV, "TV (HDMI)");
         if (!settings.cec_enabled) snprintf(r->value, sizeof r->value, "%s", st.tv ? "connected" : "none");
@@ -340,6 +356,10 @@ static void adjust(int id, int v) {
             float l = (o->limit_db >= 0.0f ? 0.0f : o->limit_db) + (float)v;
             if (l >= 0.0f) cmd("out limit off");
             else cmd("out limit %.0f", (double)clampf(l, LIMIT_MIN_DB, -1.0f));
+        } else if (id >= O_TRIM0 && id <= O_TRIM_LAST) {
+            int c = id - O_TRIM0;
+            cmd("out trim %s %.1f", mixer_out_names[c],
+                (double)clampf(o->trim_db[c] + 0.5f * (float)v, TRIM_MIN_DB, TRIM_MAX_DB));
         }
         break;
     }
@@ -369,6 +389,7 @@ static void action(int id) {
     switch (id) {
     case P_MUTE: cmd("in %d mute toggle", F->idx + 1); break;
     case O_MUTE: cmd("out mute toggle"); break;
+    case O_DRC: cmd("ac3 drc %s", mixer.ac3_drc ? "off" : "on"); break;
     case M_INPUTS: push(S_INPUTS, 0); break;
     case M_TV: push(S_TV, 0); break;
     case T_CEC: cmd("hdmi cec %s", settings.cec_enabled ? "off" : "on"); break;
@@ -524,7 +545,7 @@ static void meter_h(int x, int y, int w, int h, float db, bool dim) {
     }
 }
 
-// A stereo pair of vertical meters. kind 0 = input idx, 1 = output.
+// A stereo pair of vertical meters. kind 0 = input idx, 1 = output pair idx.
 static void meter_pair_v(int x, int y, int w, int h, int gap, int kind, int idx, bool dim) {
     meter_v(x, y, w, h, control_meter_db(kind, idx, 0), dim);
     meter_v(x + w + gap, y, w, h, control_meter_db(kind, idx, 1), dim);
@@ -621,9 +642,9 @@ static void draw_home(void) {
         gfx_fill(12, 142, 74, 22, C_MUTE);
         gfx_text_c(&font_md, 49, 159, "MUTED", C_INK);
     }
-    // Output L/R meters with scale
+    // Output meters with scale: front, centre/LFE, surround pairs
     int my = 32, mh = 132;
-    meter_pair_v(262, my, 16, mh, 6, 1, 0, m->mute);
+    for (int p = 0; p < (int)N_DAC; p++) meter_pair_v(262 + p * 18, my, 7, mh, 2, 1, p, m->mute);
     static const int marks[] = { 0, -6, -12, -24, -48 };
     for (unsigned k = 0; k < sizeof marks / sizeof marks[0]; k++) {
         int yy = my + mh - (int)(meter_frac((float)marks[k]) * mh);
@@ -632,8 +653,9 @@ static void draw_home(void) {
         gfx_text_r(&font_sm, 256, yy + 5, t, C_DIM);
         gfx_hline(258, yy, 3, C_DIM);
     }
-    gfx_text_c(&font_sm, 270, 180, "L", C_DIM);
-    gfx_text_c(&font_sm, 292, 180, "R", C_DIM);
+    gfx_text_c(&font_sm, 270, 180, "F", C_DIM);
+    gfx_text_c(&font_sm, 288, 180, "C", C_DIM);
+    gfx_text_c(&font_sm, 306, 180, "S", C_DIM);
     // Input activity strip: a stereo pair per input
     gfx_hline(8, 188, GFX_W - 16, C_LINE);
     for (int i = 0; i < (int)N_IN; i++) {
@@ -695,12 +717,11 @@ static void draw_strip(void) {
 }
 
 static void draw_out(void) {
-    title_bar("Output");
-    meter_pair_v(8, TOP + 4, 10, 184, 3, 1, 0, mixer.out.mute);
+    title_bar("Output (5.1)");
+    for (int c = 0; c < (int)N_OUT; c++)   // FL FR C LFE SL SR
+        meter_v(2 + c * 6, TOP + 4, 4, 184, control_meter_db(1, c / 2, c & 1), mixer.out.mute);
     build_rows();
     draw_rows(38, GFX_W - 40, "Press: change   K0: back");
-    gfx_text_fit(&font_sm, 46, TOP + 3 * ROW_H + 16, "The limit protects the speakers.", GFX_W - 54, C_DIM);
-    gfx_text_fit(&font_sm, 46, TOP + 3 * ROW_H + 32, "USB record gets the mix before it.", GFX_W - 54, C_DIM);
 }
 
 static void draw_toast(void) {

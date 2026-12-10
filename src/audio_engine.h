@@ -1,9 +1,16 @@
-// Core-1 audio engine: I2S ring + USB ring -> stereo mix -> I2S ring + USB ring.
+// Core-1 audio engine: I2S ring + USB ring -> 5.1 mix -> 3 DAC rings + USB ring,
+// plus the Dolby Digital (AC-3) decoder for the S/PDIF input.
 //
-// Every channel is a stereo pair. Inputs 0..N_ADC-1 are the PCM1808s, IN_USB is
-// USB playback and IN_SPDIF the DIR9001. Each input has a gain (incl. mute); the
-// inputs are summed, the master gain applied, and the mix goes to USB record
-// and, through the output limit, to the DAC.
+// Inputs 0..N_ADC-1 are the PCM1808s, IN_USB is USB playback and IN_SPDIF the
+// DIR9001: all stereo. Each input has a gain (incl. mute); the stereo inputs are
+// summed into the front pair. A Dolby Digital stream on S/PDIF is decoded to
+// 5.1 and feeds all six outputs through the S/PDIF input's gain. The master
+// gain and each output's trim are applied, then the output limit; USB record
+// gets a stereo downmix (before trims and limit).
+//
+// Core 1 runs two contexts: the mixer in a SysTick interrupt (it checks the DMA
+// ENGINE_TICKS_PER_BLOCK times per block and processes each completed block),
+// and the AC-3 decoder in thread mode, pre-empted by the mixer.
 #pragma once
 
 #include <stdint.h>
@@ -15,14 +22,16 @@
 typedef struct {
     float in_gain[N_IN];              // input gain incl. mute
     float master;                     // master gain incl. mute
+    float out_trim[N_OUT];            // per-output trim (speaker level), linear
     float out_ceil;                   // DAC ceiling, linear; 0 = none (full scale)
-    uint8_t usb_mute;                 // the clocks are not at 48 kHz: USB play is silent, record zeros
+    uint8_t usb_mute;                 // USB can't follow the clocks: USB play is silent, record zeros
+    uint8_t ac3_drc;                  // apply the stream's dynamic range control
 } engine_params_t;
 
 // Peak meters (linear, 0..1+), written by core 1, read and cleared by core 0.
 typedef struct {
-    float in[N_IN][2];                // post gain
-    float out[2];                     // to the DAC, post limit
+    float in[N_IN][2];                // post gain (S/PDIF with AC-3: left / right side of the 5.1 mix)
+    float out[N_OUT];                 // to the DACs, post limit
 } engine_meters_t;
 
 typedef struct {
@@ -35,9 +44,27 @@ typedef struct {
     uint32_t max_cycles;          // worst-case processing time per block (cycles)
 } engine_stats_t;
 
+// Dolby Digital status, written by core 1.
+typedef enum { AC3_IDLE, AC3_BUFFERING, AC3_PLAYING } ac3_play_t;
+typedef struct {
+    bool bitstream;               // the S/PDIF input carries IEC 61937 bursts (not PCM)
+    uint8_t data_type;            // IEC 61937 type of the last burst (1 = AC-3)
+    uint8_t play;                 // ac3_play_t
+    uint8_t acmod, lfeon;         // channel mode of the last good frame (A/52 acmod)
+    uint16_t bitrate;             // kbit/s
+    uint32_t fs;                  // Hz
+    uint32_t frames;              // syncframes decoded
+    uint32_t errors;              // syncframes that failed (CRC or data)
+    uint32_t dropped;             // syncframes dropped (decoder behind)
+    uint32_t underruns;           // decoded audio ran out while playing
+    uint32_t other;               // bursts of other formats (DTS, ...): silent
+    uint32_t max_cycles;          // worst decode time of one syncframe (cycles)
+} engine_ac3_t;
+
 extern volatile engine_params_t engine_params;
 extern volatile engine_meters_t engine_meters;
 extern volatile engine_stats_t engine_stats;
+extern volatile engine_ac3_t engine_ac3;
 
 // Set by core 0 when the computer is streaming to us (enables underrun counting).
 extern volatile bool engine_usb_play_active;
@@ -47,7 +74,7 @@ extern volatile bool engine_usb_play_active;
 extern volatile uint8_t engine_usb_play_ch;
 extern volatile uint8_t engine_usb_rec_ch;
 
-// Rings between cores (allocated in audio_engine.c).
+// Rings between cores (allocated in audio_engine.c). Samples at the mixer's rate.
 extern spsc_t usb_play_ring;   // core 0 -> core 1, interleaved engine_usb_play_ch
 extern spsc_t usb_rec_ring;    // core 1 -> core 0, interleaved engine_usb_rec_ch
 
@@ -56,3 +83,7 @@ void engine_launch_core1(void);
 
 // True once the start-up fade-in has completed.
 bool engine_faded_in(void);
+
+// Decode one waiting AC-3 syncframe if there is one and room for its output.
+// Core 1 thread mode (and host tests). Returns true if it decoded a frame.
+bool engine_ac3_poll(void);

@@ -18,10 +18,10 @@
 #define DDC_I2C         i2c1
 #define EDID_ADDR       0x50
 #define EDID_CHUNK      8           // bytes per main-loop pass (~0.9 ms at 100 kHz)
-#define EDID_DELAY_MS   300u        // after hot plug, before reading the EDID
+#define EDID_DELAY_MS   300u        // after the TV first answers, before reading the EDID
 #define EDID_RETRY_MS   1000u
 #define EDID_TRIES      5
-#define HPD_DEBOUNCE    5           // equal samples, 20 ms apart
+#define DDC_MISSES      2           // unanswered probes in a row before the TV counts as gone
 #define VOL_FLOOR_DB    (-60.0f)    // CEC volume 0 % ... 100 % = this ... 0 dB
 
 static cec_bus_t bus;
@@ -96,11 +96,13 @@ static uint8_t dev_audio_status(void *ctx) {
 static const cec_dev_t dev = { dev_volume, dev_mute, dev_audio_status };
 
 // ---------------------------------------------------------------------------
-// Hot plug and EDID
+// TV detection and EDID. HDMI hot plug (pin 19) is not wired (its GPIO drives
+// the third DAC): the TV counts as connected while its EDID EEPROM answers on
+// DDC, which works as soon as the cable is in, since the mixer powers pin 18.
 // ---------------------------------------------------------------------------
-static bool hpd, hpd_raw;
-static int hpd_count;
-static absolute_time_t next_hpd;
+static bool hpd;                    // TV present (EDID address answers)
+static int ddc_misses;
+static absolute_time_t next_probe;
 
 typedef enum { EDID_IDLE, EDID_WAIT, EDID_READ, EDID_DONE } edid_state_t;
 static edid_state_t edid_state;
@@ -110,10 +112,17 @@ static absolute_time_t edid_at;
 static uint16_t edid_pa = CEC_PA_NONE;
 
 static uint16_t wanted_pa(void) {
-    if (!settings.cec_enabled || !hpd || edid_state != EDID_DONE) return CEC_PA_NONE;
-    if (settings.cec_pa) return settings.cec_pa;
-    // No usable EDID (some cables don't pass DDC): most TVs put ARC on HDMI 1.
-    return edid_pa != CEC_PA_NONE ? edid_pa : 0x1000;
+    if (!settings.cec_enabled) return CEC_PA_NONE;
+    if (hpd) {
+        if (edid_state != EDID_DONE) return CEC_PA_NONE;
+        if (settings.cec_pa) return settings.cec_pa;
+        // No usable EDID: most TVs put ARC on HDMI 1.
+        return edid_pa != CEC_PA_NONE ? edid_pa : 0x1000;
+    }
+    // Nothing on DDC (some cables don't pass it), but a TV talking on CEC is
+    // there all the same: join with the set address, or 1.0.0.0.
+    if (bus.rx_frames > 0) return settings.cec_pa ? settings.cec_pa : 0x1000;
+    return CEC_PA_NONE;
 }
 
 static void edid_step(void) {
@@ -146,18 +155,26 @@ static void edid_step(void) {
     printf("hdmi: EDID read, physical address %s\n", b);
 }
 
-static void hpd_poll(void) {
-    if (!time_reached(next_hpd)) return;
-    next_hpd = make_timeout_time_ms(20);
-    bool raw = gpio_get(PIN_HDMI_HPD);
-    if (raw != hpd_raw) { hpd_raw = raw; hpd_count = 0; return; }
-    if (hpd_count < HPD_DEBOUNCE && ++hpd_count == HPD_DEBOUNCE && raw != hpd) {
-        hpd = raw;
-        printf("hdmi: TV %s\n", hpd ? "connected" : "disconnected");
-        edid_tries = 0;
-        edid_pa = CEC_PA_NONE;
-        edid_state = hpd ? EDID_WAIT : EDID_IDLE;
-        edid_at = make_timeout_time_ms(EDID_DELAY_MS);
+static void tv_changed(bool present) {
+    hpd = present;
+    printf("hdmi: TV %s\n", hpd ? "connected" : "disconnected");
+    edid_tries = 0;
+    edid_pa = CEC_PA_NONE;
+    edid_state = hpd ? EDID_WAIT : EDID_IDLE;
+    edid_at = make_timeout_time_ms(EDID_DELAY_MS);
+}
+
+// Probe the EDID address (a one-byte offset write, ~0.2 ms) every DDC_POLL_MS.
+static void tv_poll(void) {
+    if (edid_state == EDID_READ || edid_state == EDID_WAIT || !time_reached(next_probe)) return;
+    next_probe = make_timeout_time_ms(DDC_POLL_MS);
+    uint8_t off = 0;
+    bool ack = i2c_write_timeout_us(DDC_I2C, EDID_ADDR, &off, 1, false, 2000) == 1;
+    if (ack) {
+        ddc_misses = 0;
+        if (!hpd) tv_changed(true);
+    } else if (hpd && ++ddc_misses >= DDC_MISSES) {
+        tv_changed(false);
     }
 }
 
@@ -165,10 +182,7 @@ static void hpd_poll(void) {
 // Public
 // ---------------------------------------------------------------------------
 void hdmi_init(void) {
-    gpio_init(PIN_HDMI_HPD);
-    gpio_set_dir(PIN_HDMI_HPD, GPIO_IN);
-    gpio_pull_down(PIN_HDMI_HPD);
-    next_hpd = get_absolute_time();
+    next_probe = get_absolute_time();
 
     i2c_init(DDC_I2C, DDC_I2C_HZ);
     gpio_set_function(PIN_DDC_SDA, GPIO_FUNC_I2C);
@@ -192,7 +206,7 @@ void hdmi_init(void) {
 }
 
 void hdmi_task(void) {
-    hpd_poll();
+    tv_poll();
     edid_step();
 
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());

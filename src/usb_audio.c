@@ -1,16 +1,21 @@
 // UAC2 class callbacks, explicit feedback and sample bridging.
 //
+// Sample rate: the computer chooses 44.1 or 48 kHz (one clock for both
+// directions). The mixer's clocks run at 48 kHz, or at an S/PDIF source's rate.
+// When the two differ (44.1 vs 48), a fixed 147:160 resampler (resample.c)
+// bridges them in both directions; at any other clock rate USB audio is muted.
+//
 // Playback (computer -> mixer): packets are unpacked from 2- or 3-byte
-// little-endian samples into usb_play_ring. Feedback tells the computer how many
-// samples per millisecond to send. It is regulated from the ring fill level, so
-// the computer follows the I2S clock.
+// little-endian samples (and resampled if needed) into usb_play_ring. Feedback
+// tells the computer how many samples per millisecond to send. It is regulated
+// from the ring fill level, so the computer follows the I2S clock exactly.
 //
 // The channel counts and sample size come from settings and can be changed at
 // run time: the device disconnects, rebuilds its descriptors and reconnects.
 //
-// Record (mixer -> computer): core 1 pushes frames into usb_rec_ring; we pack
-// them into TinyUSB's IN FIFO and TinyUSB's flow control sends 47/48/49 frames
-// per packet to keep it half full.
+// Record (mixer -> computer): core 1 pushes frames into usb_rec_ring; we
+// resample if needed, pack them into TinyUSB's IN FIFO and TinyUSB's flow
+// control sends n-1/n/n+1 frames per packet to keep it half full.
 
 #include "usb_audio.h"
 #include "audio_engine.h"
@@ -19,13 +24,15 @@
 #include "settings.h"
 #include "hw.h"
 #include "mixer.h"
+#include "spdif.h"
+#include "resample.h"
 
 #include <stdio.h>
 
 #include "tusb.h"
 
 #define PLAY_TARGET_FRAMES  128u    // ~2.7 ms of buffering in usb_play_ring
-#define FB_NOMINAL          ((AUDIO_FS / 1000u) << 16)   // 48.0 in 16.16
+#define FB_NOMINAL(fs)      ((uint32_t)(((uint64_t)(fs) << 16) / 1000u))   // samples/ms in 16.16
 #define FB_GAIN             131     // 16.16 units per frame of fill error (~0.002 sample/ms)
 #define FB_LIMIT            (1u << 13)                  // clamp to +-0.125 sample/ms
 
@@ -33,6 +40,13 @@ static usb_audio_status_t st;
 static int32_t fill_avg_q4;          // filtered fill level, frames * 16
 static uint8_t pkt_buf[1024];
 static int32_t tmp_samples[512];
+static int32_t rs_buf[2 * 600];      // resampler output, stereo frames
+
+// Rates: the computer's (usb_fs) and the mixer clocks' (clock_fs).
+typedef enum { BRIDGE_DIRECT, BRIDGE_RESAMPLE, BRIDGE_MUTE } bridge_t;
+static uint32_t usb_fs = AUDIO_FS, clock_fs = AUDIO_FS;
+static bridge_t bridge = BRIDGE_DIRECT;
+static rs_t rs_play, rs_rec;          // computer -> clocks, clocks -> computer
 
 // Active format (only changed while disconnected).
 static uint8_t cfg_rec, cfg_play, cfg_bytes;
@@ -60,7 +74,26 @@ static void apply_format(void) {
     usb_descriptors_build(cfg_rec, cfg_play, cfg_bytes);
 }
 
+static bool rate_ok(uint32_t fs) { return fs == AUDIO_FS || fs == USB_FS_44K; }
+
+// Choose how USB meets the clocks; called when either rate changes.
+static void update_bridge(void) {
+    bridge_t b = usb_fs == clock_fs ? BRIDGE_DIRECT : (rate_ok(clock_fs) ? BRIDGE_RESAMPLE : BRIDGE_MUTE);
+    if (b == BRIDGE_RESAMPLE) {
+        rs_setup(&rs_play, usb_fs, clock_fs);
+        rs_setup(&rs_rec, clock_fs, usb_fs);
+    }
+    bridge = b;
+    engine_params.usb_mute = b == BRIDGE_MUTE;
+    st.usb_fs = usb_fs;
+    st.clock_fs = clock_fs;
+    st.resampling = b == BRIDGE_RESAMPLE;
+    st.ok = b != BRIDGE_MUTE;
+}
+
 void usb_audio_init(void) {
+    rs_tables_init();
+    update_bridge();
     apply_format();
     engine_usb_rec_ch = cfg_rec;
     engine_usb_play_ch = cfg_play;
@@ -113,7 +146,7 @@ void tud_suspend_cb(bool remote_wakeup_en) { (void)remote_wakeup_en; }
 void tud_resume_cb(void) {}
 
 // ---------------------------------------------------------------------------
-// Clock source requests (fixed 48 kHz)
+// Clock source requests: 44.1 or 48 kHz, chosen by the computer
 // ---------------------------------------------------------------------------
 bool tud_audio_get_req_entity_cb(uint8_t rhport, const tusb_control_request_t *p_request) {
     const audio_control_request_t *req = (const audio_control_request_t *)p_request;
@@ -121,13 +154,14 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, const tusb_control_request_t *p
 
     if (req->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ) {
         if (req->bRequest == AUDIO_CS_REQ_CUR) {
-            audio_control_cur_4_t cur = { .bCur = (int32_t)tu_htole32(AUDIO_FS) };
+            audio_control_cur_4_t cur = { .bCur = (int32_t)tu_htole32(usb_fs) };
             return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof cur);
         }
         if (req->bRequest == AUDIO_CS_REQ_RANGE) {
-            audio_control_range_4_n_t(1) range = {
-                .wNumSubRanges = tu_htole16(1),
-                .subrange[0] = { (int32_t)AUDIO_FS, (int32_t)AUDIO_FS, 0 },
+            audio_control_range_4_n_t(2) range = {
+                .wNumSubRanges = tu_htole16(2),
+                .subrange[0] = { (int32_t)USB_FS_44K, (int32_t)USB_FS_44K, 0 },
+                .subrange[1] = { (int32_t)AUDIO_FS, (int32_t)AUDIO_FS, 0 },
             };
             return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &range, sizeof range);
         }
@@ -143,7 +177,16 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, const tusb_control_request_t *p
     const audio_control_request_t *req = (const audio_control_request_t *)p_request;
     if (req->bEntityID == UAC2_ENTITY_CLOCK && req->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ &&
         req->bRequest == AUDIO_CS_REQ_CUR && req->wLength == sizeof(audio_control_cur_4_t)) {
-        return ((const audio_control_cur_4_t *)buf)->bCur == (int32_t)AUDIO_FS;
+        uint32_t fs = (uint32_t)tu_le32toh(((const audio_control_cur_4_t *)buf)->bCur);
+        if (!rate_ok(fs)) return false;
+        if (fs != usb_fs) {
+            usb_fs = fs;
+            update_bridge();
+            fill_avg_q4 = 0;
+            st.feedback_16_16 = FB_NOMINAL(usb_fs);
+            printf("usb: computer chose %lu Hz\n", (unsigned long)usb_fs);
+        }
+        return true;
     }
     return false;
 }
@@ -167,8 +210,9 @@ bool tud_audio_set_itf_cb(uint8_t rhport, const tusb_control_request_t *p_reques
     (void)rhport;
     set_stream(tu_u16_low(tu_le16toh(p_request->wIndex)), tu_u16_low(tu_le16toh(p_request->wValue)));
     if (tu_u16_low(tu_le16toh(p_request->wIndex)) == usb_itf_play) {
-        st.feedback_16_16 = FB_NOMINAL;
-        tud_audio_n_fb_set(0, FB_NOMINAL);
+        st.feedback_16_16 = FB_NOMINAL(usb_fs);
+        tud_audio_n_fb_set(0, st.feedback_16_16);
+        if (bridge == BRIDGE_RESAMPLE) rs_setup(&rs_play, usb_fs, clock_fs);
     }
     return true;
 }
@@ -185,7 +229,7 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, const tusb_control_request_t 
 void tud_audio_feedback_params_cb(uint8_t func_id, uint8_t alt_itf, audio_feedback_params_t *p) {
     (void)func_id; (void)alt_itf;
     p->method = AUDIO_FEEDBACK_METHOD_DISABLED;   // we set the value ourselves
-    p->sample_freq = AUDIO_FS;
+    p->sample_freq = usb_fs;
 }
 
 bool tud_audio_feedback_format_correction_cb(uint8_t func_id) {
@@ -199,11 +243,12 @@ static void update_feedback(void) {
     uint32_t fill = spsc_count(&usb_play_ring) / cfg_play;
     st.play_fill_frames = fill;
     if (engine_params.usb_mute) {
-        // The clocks are not at 48 kHz (S/PDIF master): the engine discards
-        // playback, so the fill level means nothing. Ask for the nominal rate.
+        // USB can't follow the clocks (S/PDIF master at another rate): the
+        // engine discards playback, so the fill level means nothing. Ask for
+        // the nominal rate.
         fill_avg_q4 = (int32_t)PLAY_TARGET_FRAMES * 256;
-        st.feedback_16_16 = FB_NOMINAL;
-        tud_audio_n_fb_set(0, FB_NOMINAL);
+        st.feedback_16_16 = FB_NOMINAL(usb_fs);
+        tud_audio_n_fb_set(0, st.feedback_16_16);
         return;
     }
     // First-order low-pass on the fill level (time constant ~16 updates).
@@ -213,7 +258,7 @@ static void update_feedback(void) {
     int32_t adj = err * FB_GAIN;
     if (adj > (int32_t)FB_LIMIT) adj = FB_LIMIT;
     if (adj < -(int32_t)FB_LIMIT) adj = -(int32_t)FB_LIMIT;
-    st.feedback_16_16 = (uint32_t)((int32_t)FB_NOMINAL + adj);
+    st.feedback_16_16 = (uint32_t)((int32_t)FB_NOMINAL(usb_fs) + adj);
     tud_audio_n_fb_set(0, st.feedback_16_16);
 }
 
@@ -241,8 +286,13 @@ bool tud_audio_rx_done_pre_read_cb(uint8_t rhport, uint16_t n_bytes, uint8_t fun
             ? (int32_t)(((uint32_t)p[0] << 8) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 24))
             : (int32_t)(((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 24));
     }
+    const int32_t *src = tmp_samples;
+    if (bridge == BRIDGE_RESAMPLE && cfg_play == 2) {
+        samples = 2u * rs_process(&rs_play, tmp_samples, samples / 2u, rs_buf, sizeof rs_buf / sizeof rs_buf[0] / 2u);
+        src = rs_buf;
+    }
     if (spsc_space(&usb_play_ring) >= samples) {
-        spsc_write(&usb_play_ring, tmp_samples, samples);
+        spsc_write(&usb_play_ring, src, samples);
     } else {
         st.play_dropped += samples;
     }
@@ -256,6 +306,14 @@ bool tud_audio_rx_done_pre_read_cb(uint8_t rhport, uint16_t n_bytes, uint8_t fun
 // Record data (called from the main loop)
 // ---------------------------------------------------------------------------
 void usb_audio_task(void) {
+    // Follow the mixer's clock rate (S/PDIF master or not).
+    spdif_status_t sp;
+    spdif_status(&sp);
+    uint32_t cfs = sp.master ? sp.fs : AUDIO_FS;
+    if (cfs != clock_fs) {
+        clock_fs = cfs;
+        update_bridge();
+    }
     if (st.reconfiguring) {
         // Engine stopped using the rings (counts are 0): flush ours, then come back.
         spsc_skip(&usb_rec_ring, spsc_count(&usb_rec_ring));
@@ -276,22 +334,27 @@ void usb_audio_task(void) {
     }
     const uint32_t frame_samples = cfg_rec;
     const uint32_t sb = cfg_bytes;
-    const uint32_t max_frames = (sizeof tmp_samples / sizeof tmp_samples[0]) / frame_samples;
+    // Room for the resampler's extra output (160/147) in the packet buffer.
+    const uint32_t max_frames = (sizeof pkt_buf / (frame_samples * sb)) * 147u / 160u - 2u;
     while (avail >= frame_samples) {
         uint32_t frames = avail / frame_samples;
         if (frames > max_frames) frames = max_frames;
-        if (frames * frame_samples * sb > sizeof pkt_buf)
-            frames = sizeof pkt_buf / (frame_samples * sb);
         uint32_t n = frames * frame_samples;
         spsc_read(&usb_rec_ring, tmp_samples, n);
+        const int32_t *src = tmp_samples;
+        uint32_t m = n;
+        if (bridge == BRIDGE_RESAMPLE && frame_samples == 2) {
+            m = 2u * rs_process(&rs_rec, tmp_samples, frames, rs_buf, sizeof rs_buf / sizeof rs_buf[0] / 2u);
+            src = rs_buf;
+        }
         uint8_t *q = pkt_buf;
-        for (uint32_t i = 0; i < n; i++) {
-            uint32_t v = (uint32_t)tmp_samples[i];
+        for (uint32_t i = 0; i < m; i++) {
+            uint32_t v = (uint32_t)src[i];
             if (sb == 3) *q++ = (uint8_t)(v >> 8);
             *q++ = (uint8_t)(v >> 16);
             *q++ = (uint8_t)(v >> 24);
         }
-        uint16_t bytes = (uint16_t)(n * sb);
+        uint16_t bytes = (uint16_t)(m * sb);
         uint16_t written = tud_audio_write(pkt_buf, bytes);
         if (written < bytes) st.rec_dropped += (bytes - written) / sb;
         avail -= n;

@@ -254,11 +254,13 @@ static void test_protocol(void) {
     rx(2, 0x04, 0x8F);
     CHECK(!cec_tx_peek(&cec, NULL), "frames for other devices ignored");
 
-    // Short audio descriptors: LPCM only.
+    // Short audio descriptors: LPCM stereo and AC-3 5.1, in the order asked.
     rx(4, 0x05, 0xA4, 0x02, 0x01);      // asks for AC-3 and LPCM
-    expect("LPCM descriptor", 5, 0x50, 0xA3, 0x09, 0x07, 0x07);
+    expect("AC-3 and LPCM descriptors", 8, 0x50, 0xA3, 0x15, 0x07, 0x50, 0x09, 0x07, 0x07);
     rx(3, 0x05, 0xA4, 0x02);            // AC-3 only
-    expect("AC-3 refused", 4, 0x50, 0x00, 0xA4, 0x03);
+    expect("AC-3 descriptor", 5, 0x50, 0xA3, 0x15, 0x07, 0x50);
+    rx(3, 0x05, 0xA4, 0x07);            // DTS only
+    expect("DTS refused", 4, 0x50, 0x00, 0xA4, 0x03);
 
     // System Audio Mode and the TV remote's volume keys.
     rx(4, 0x05, 0x70, 0x00, 0x00);

@@ -5,6 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pico Mixer front panel emulator</title>
+<meta name="claude:search" content="An interactive emulator of an audio mixer's front panel: a 320 by 240 display with a rotary encoder and back key, running the real menu firmware in the browser. Turn the knob and press to set levels, speaker trims and settings, toggle simulated hardware such as a Dolby Digital 5.1 source or the USB sample rate, and type commands into a console. Also called a device simulator or UI prototype.">
 <style>
   :root {
     --bg: #eceae4; --ink: #1d1f22; --dim: #62666d; --line: #cfccc3; --card: #f7f6f2;
@@ -106,8 +107,8 @@
           <kbd>Enter</kbd> or <kbd>Space</kbd> to press, <kbd>Esc</kbd> or <kbd>Backspace</kbd> for K0. Hold
           <kbd>Shift</kbd> to turn fast.</div>
         <div><b>Screens</b>Home turns the master level; K0 mutes it. Press for the menu: the stereo inputs (In 1-4, USB,
-          S/PDIF: gain, mute), the output (level, mute, limit), S/PDIF &amp; TV (sample rate, clock master, HDMI
-          control), USB audio, hardware, network and display. The backlight dims when
+          S/PDIF: gain, mute), the 5.1 output (level, mute, limit, a trim per speaker, Dolby compression), S/PDIF &amp; TV
+          (sample rate, format such as Dolby 3/2.1, clock master, HDMI control), USB audio, hardware, network and display. The backlight dims when
           idle (try <code>display dim 1</code>); the first touch only wakes it.</div>
       </div>
 
@@ -128,12 +129,15 @@
         <div class="row"><label for="sfs">S/PDIF sample rate</label><select id="sfs">
           <option value="32000">32 kHz</option><option value="44100">44.1 kHz</option>
           <option value="48000" selected>48 kHz</option><option value="96000">96 kHz</option></select></div>
+        <div class="row"><label for="s11">S/PDIF carries Dolby Digital 5.1</label><input type="checkbox" id="s11" data-k="11"></div>
+        <div class="row"><label for="sufs">USB rate chosen by the computer</label><select id="sufs">
+          <option value="44100">44.1 kHz</option><option value="48000" selected>48 kHz</option></select></div>
       </div>
       <div class="card">
         <h2>Command console</h2>
         <div class="log" id="log" aria-live="polite"></div>
         <form id="cf"><input type="text" id="cmd" placeholder="e.g. in 1 gain -6" autocomplete="off" spellcheck="false"><button class="small">Send</button></form>
-        <p class="note">The menu's own commands appear here as it issues them. Try <code>help</code>, <code>hdmi</code>, <code>spdif</code>, <code>in spdif gain -6</code>.</p>
+        <p class="note">The menu's own commands appear here as it issues them. Try <code>help</code>, <code>hdmi</code>, <code>spdif</code>, <code>ac3</code>, <code>out trim c 2</code>, <code>in spdif gain -6</code>.</p>
       </div>
     </aside>
   </div>
@@ -328,6 +332,9 @@ function setupHardware() {
   const fs = document.getElementById('sfs');
   fs.value = String(ex.emu_get(10));
   fs.addEventListener('change', () => ex.emu_set(10, +fs.value));
+  const ufs = document.getElementById('sufs');
+  ufs.value = String(ex.emu_get(12));
+  ufs.addEventListener('change', () => ex.emu_set(12, +ufs.value));
 }
 
 // ---- console ----

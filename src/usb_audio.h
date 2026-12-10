@@ -15,6 +15,10 @@ typedef struct {
     uint32_t feedback_16_16;     // last feedback value sent
     uint32_t rec_dropped;        // record samples dropped (TinyUSB FIFO full)
     uint32_t play_dropped;       // playback samples dropped (ring full)
+    uint32_t usb_fs;             // rate the computer chose (44100 or 48000)
+    uint32_t clock_fs;           // the mixer's clock rate
+    bool resampling;             // the two differ: resampled 147:160
+    bool ok;                     // USB audio runs (false: the clocks are at another rate)
 } usb_audio_status_t;
 
 void usb_audio_init(void);       // uses settings.usb_*

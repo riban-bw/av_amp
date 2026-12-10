@@ -9,8 +9,9 @@
 //
 // A switch fades the output out, flips U5, restarts the I2S machines (a clock
 // change can tear a frame), waits for the converters to settle, measures the
-// new sample rate and fades back in. USB audio is fixed at 48 kHz: it is
-// silenced while the S/PDIF source runs at any other rate.
+// new sample rate and fades back in. USB audio follows (usb_audio.c): it runs
+// at 44.1 or 48 kHz, resampled when the clocks run at the other one, and is
+// silenced while an S/PDIF source runs at any other rate.
 #pragma once
 
 #include <stdint.h>
@@ -28,7 +29,6 @@ typedef struct {
     bool locked;            // the DIR9001's ERROR pin is low
     bool master;            // the DIR9001's clocks are in use
     uint32_t fs;            // measured sample rate in Hz (0 = unknown)
-    bool usb_ok;            // the clocks are at 48 kHz, so USB audio runs
     uint32_t switches;      // clock changes since boot
 } spdif_status_t;
 

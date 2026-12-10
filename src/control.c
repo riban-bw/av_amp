@@ -29,7 +29,7 @@
 static int selected = -1;
 
 // Displayed meters in dBFS (with decay), updated every 50 ms from engine peaks.
-static float m_in[N_IN][2], m_out[2];
+static float m_in[N_IN][2], m_out[N_OUT];
 static absolute_time_t next_meter;
 
 // ---------------------------------------------------------------------------
@@ -75,7 +75,7 @@ static void changed(void) {
 void control_init(void) {
     mixer_apply();
     for (int i = 0; i < (int)N_IN; i++) m_in[i][0] = m_in[i][1] = METER_FLOOR_DB;
-    m_out[0] = m_out[1] = METER_FLOOR_DB;
+    for (int c = 0; c < (int)N_OUT; c++) m_out[c] = METER_FLOOR_DB;
     next_meter = get_absolute_time();
 }
 
@@ -98,7 +98,7 @@ static void meter_update(volatile float *peaks, float *disp, int n) {
 float control_meter_db(int kind, int idx, int side) {
     if (side < 0 || side > 1) return METER_FLOOR_DB;
     if (kind == 0 && idx >= 0 && idx < (int)N_IN) return m_in[idx][side];
-    if (kind == 1) return m_out[side];
+    if (kind == 1 && idx >= 0 && idx < (int)N_DAC) return m_out[idx * 2 + side];
     return METER_FLOOR_DB;
 }
 
@@ -106,7 +106,7 @@ void control_task(void) {
     if (absolute_time_diff_us(next_meter, get_absolute_time()) < 0) return;
     next_meter = delayed_by_ms(next_meter, 50);
     meter_update(&engine_meters.in[0][0], &m_in[0][0], (int)N_IN * 2);
-    meter_update(engine_meters.out, m_out, 2);
+    meter_update(engine_meters.out, m_out, (int)N_OUT);
 }
 
 // ---------------------------------------------------------------------------
@@ -181,8 +181,46 @@ static void json_input(sb_t *s, int i) {
 
 static void json_output(sb_t *s) {
     const mix_output_t *o = &mixer.out;
-    sb_printf(s, "{\"gain\":%.1f,\"mute\":%s,\"limit\":%.1f}", (double)o->gain_db, b2s(o->mute),
+    sb_printf(s, "{\"gain\":%.1f,\"mute\":%s,\"limit\":%.1f,\"trim\":[", (double)o->gain_db, b2s(o->mute),
               (double)o->limit_db);
+    for (int c = 0; c < (int)N_OUT; c++) sb_printf(s, "%s%.1f", c ? "," : "", (double)o->trim_db[c]);
+    sb_printf(s, "]}");
+}
+
+// Dolby Digital channel mode, e.g. "3/2.1".
+static const char *ac3_mode(void) {
+    static const char *const m[8] = { "1+1", "1/0", "2/0", "3/0", "2/1", "3/1", "2/2", "3/2" };
+    static char buf[8];
+    snprintf(buf, sizeof buf, "%s%s", m[engine_ac3.acmod & 7], engine_ac3.lfeon ? ".1" : "");
+    return buf;
+}
+
+// What the S/PDIF input carries: "pcm", "ac3", "other" (a format we can't play) or "none".
+static const char *spdif_format(void) {
+    spdif_status_t sp;
+    spdif_status(&sp);
+    if (!sp.master) return "none";
+    if (!engine_ac3.bitstream) return "pcm";
+    // AC-3 bursts, or null/pause bursts between them (IEC 61937 types 1, 0, 3).
+    uint8_t t = engine_ac3.data_type;
+    return t == 1 || t == 0 || t == 3 ? "ac3" : "other";
+}
+
+void control_spdif_desc(char *buf, size_t cap) {
+    const char *f = spdif_format();
+    if (strcmp(f, "pcm") == 0) snprintf(buf, cap, "PCM");
+    else if (strcmp(f, "ac3") == 0) snprintf(buf, cap, "Dolby %s", engine_ac3.play == AC3_IDLE ? "Digital" : ac3_mode());
+    else if (strcmp(f, "other") == 0) snprintf(buf, cap, "unsupported");
+    else if (cap) buf[0] = 0;
+}
+
+static void json_ac3(sb_t *s) {
+    static const char *const play[] = { "idle", "buffering", "playing" };
+    sb_printf(s, "{\"format\":\"%s\",\"play\":\"%s\",\"mode\":\"%s\",\"kbps\":%u,\"fs\":%lu,"
+                 "\"frames\":%lu,\"errors\":%lu,\"dropped\":%lu,\"underruns\":%lu,\"drc\":%s}",
+              spdif_format(), play[engine_ac3.play % 3], ac3_mode(), engine_ac3.bitrate,
+              (unsigned long)engine_ac3.fs, (unsigned long)engine_ac3.frames, (unsigned long)engine_ac3.errors,
+              (unsigned long)engine_ac3.dropped, (unsigned long)engine_ac3.underruns, b2s(mixer.ac3_drc));
 }
 
 // The running sample rate: 48 kHz on the Pico's clocks, the source's on S/PDIF.
@@ -197,6 +235,13 @@ static unsigned cpu_percent(void) {
     return (unsigned)((uint64_t)engine_stats.max_cycles * 100u / cycles_per_block);
 }
 
+// Worst AC-3 syncframe decode time against its 1536-sample period (includes
+// the mixer interrupts that pre-empt it).
+static unsigned ac3_cpu_percent(void) {
+    uint32_t cycles_per_frame = (uint32_t)((uint64_t)clock_get_hz(clk_sys) * 1536u / current_fs());
+    return (unsigned)((uint64_t)engine_ac3.max_cycles * 100u / cycles_per_frame);
+}
+
 size_t control_state_json(char *buf, size_t cap) {
     sb_t s = { buf, cap, 0 };
     buf[0] = 0;
@@ -208,12 +253,15 @@ size_t control_state_json(char *buf, size_t cap) {
     const usb_audio_status_t *u = usb_audio_status();
     char ip[20];
     net_ip_str(ip, sizeof ip);
-    sb_printf(&s, ",\"status\":{\"blocks\":%lu,\"late\":%lu,\"cpu\":%u,\"clipped\":%lu,"
-                  "\"usb\":{\"mounted\":%s,\"play\":%s,\"rec\":%s},"
+    sb_printf(&s, ",\"ac3\":");
+    json_ac3(&s);
+    sb_printf(&s, ",\"status\":{\"blocks\":%lu,\"late\":%lu,\"cpu\":%u,\"ac3_cpu\":%u,\"clipped\":%lu,"
+                  "\"usb\":{\"mounted\":%s,\"play\":%s,\"rec\":%s,\"fs\":%lu,\"resampling\":%s,\"ok\":%s},"
                   "\"wifi\":{\"state\":\"%s\",\"ip\":\"%s\"},\"ble\":%s},",
               (unsigned long)engine_stats.blocks, (unsigned long)engine_stats.late_blocks, cpu_percent(),
-              (unsigned long)engine_stats.clipped, b2s(u->mounted), b2s(u->play_streaming),
-              b2s(u->rec_streaming), net_state_str(), ip, b2s(ble_connected()));
+              ac3_cpu_percent(), (unsigned long)engine_stats.clipped, b2s(u->mounted), b2s(u->play_streaming),
+              b2s(u->rec_streaming), (unsigned long)u->usb_fs, b2s(u->resampling), b2s(u->ok), net_state_str(), ip,
+              b2s(ble_connected()));
     hdmi_status_t h;
     hdmi_status(&h);
     char pa[16];
@@ -223,7 +271,7 @@ size_t control_state_json(char *buf, size_t cap) {
     sb_printf(&s, "\"spdif\":{\"state\":\"%s\",\"locked\":%s,\"master\":%s,\"fs\":%lu,\"usb_ok\":%s},"
                   "\"hdmi\":{\"cec\":%s,\"arc_en\":%s,\"tv\":%s,\"pa\":\"%s\",\"pa_auto\":%s,"
                   "\"edid\":%s,\"la\":%u,\"arc\":%s,\"arc_refused\":%s,\"sam\":%s},",
-              spdif_state_name(sp.state), b2s(sp.locked), b2s(sp.master), (unsigned long)sp.fs, b2s(sp.usb_ok),
+              spdif_state_name(sp.state), b2s(sp.locked), b2s(sp.master), (unsigned long)sp.fs, b2s(u->ok),
               b2s(settings.cec_enabled), b2s(settings.cec_arc), b2s(h.tv), pa, b2s(settings.cec_pa == 0),
               b2s(h.pa_from_edid), h.la, b2s(h.arc), b2s(h.arc_refused), b2s(h.sam));
     sb_printf(&s, "\"usbcfg\":{\"rec\":%u,\"play\":%u,\"bits\":%u},"
@@ -240,7 +288,9 @@ size_t control_meters_json(char *buf, size_t cap) {
     buf[0] = 0;
     sb_printf(&s, "{\"in\":[");
     for (int i = 0; i < (int)N_IN; i++) sb_printf(&s, "%s[%d,%d]", i ? "," : "", (int)m_in[i][0], (int)m_in[i][1]);
-    sb_printf(&s, "],\"out\":[%d,%d]}", (int)m_out[0], (int)m_out[1]);
+    sb_printf(&s, "],\"out\":[");
+    for (int c = 0; c < (int)N_OUT; c++) sb_printf(&s, "%s%d", c ? "," : "", (int)m_out[c]);
+    sb_printf(&s, "]}");
     return s.len;
 }
 
@@ -278,7 +328,7 @@ static bool cmd_in(args_t *a, sb_t *s) {
     return true;
 }
 
-// out [gain <dB>|up|down|off] [mute on|off|toggle] [limit <-40..0>|off]
+// out [gain <dB>|up|down|off] [mute on|off|toggle] [limit <-40..0>|off] [trim <ch> <dB>]
 static bool out_set(const char *what, const char *v, sb_t *s) {
     mix_output_t *o = &mixer.out;
     if (strcmp(what, "gain") == 0) {
@@ -306,8 +356,46 @@ static bool out_set(const char *what, const char *v, sb_t *s) {
 
 static bool cmd_out(args_t *a, sb_t *s) {
     if (a->n == 1) { json_output(s); return true; }
+    if (strcmp(a->tok[1], "trim") == 0) {
+        static const char usage[] = "out trim <fl|fr|c|lfe|sl|sr|all> <-20..10 dB>|up|down";
+        if (a->n < 4) return err(s, usage);
+        bool all = strcmp(a->tok[2], "all") == 0;
+        int c = all ? 0 : mixer_output_parse(a->tok[2]);
+        if (c < 0) return err(s, usage);
+        float v;
+        const char *t = a->tok[3];
+        if (strcmp(t, "up") == 0) v = mixer.out.trim_db[c] + 0.5f;
+        else if (strcmp(t, "down") == 0) v = mixer.out.trim_db[c] - 0.5f;
+        else {
+            char *end;
+            v = strtof(t, &end);
+            if (*end || isnan(v)) return err(s, usage);
+        }
+        v = mixer_clamp(v, TRIM_MIN_DB, TRIM_MAX_DB);
+        for (int k = all ? 0 : c; k <= (all ? (int)N_OUT - 1 : c); k++) mixer.out.trim_db[k] = v;
+        sb_printf(s, "ok %s %.1f", all ? "all" : mixer_out_names[c], (double)v);
+        changed();
+        return true;
+    }
     if (a->n < 3) return err(s, "missing value");
     return out_set(a->tok[1], a->tok[2], s);
+}
+
+// ac3 [drc on|off]: the Dolby Digital decoder.
+static bool cmd_ac3(args_t *a, sb_t *s) {
+    if (a->n >= 2) {
+        if (a->n < 3 || strcmp(a->tok[1], "drc") != 0 || !parse_onoff(a->tok[2], mixer.ac3_drc, &mixer.ac3_drc))
+            return err(s, "ac3 [drc on|off]");
+        changed();
+    }
+    static const char *const play[] = { "idle", "buffering", "playing" };
+    sb_printf(s, "ok format=%s play=%s mode=%s %ukbit/s fs=%lu frames=%lu errors=%lu dropped=%lu underruns=%lu "
+                 "other=%lu drc=%s cpu=%u%%",
+              spdif_format(), play[engine_ac3.play % 3], ac3_mode(), engine_ac3.bitrate,
+              (unsigned long)engine_ac3.fs, (unsigned long)engine_ac3.frames, (unsigned long)engine_ac3.errors,
+              (unsigned long)engine_ac3.dropped, (unsigned long)engine_ac3.underruns,
+              (unsigned long)engine_ac3.other, mixer.ac3_drc ? "on" : "off", ac3_cpu_percent());
+    return true;
 }
 
 // master <dB>|up|down|mute|unmute|toggle: shorthand for out gain / out mute.
@@ -410,12 +498,14 @@ static void cmd_status(sb_t *s) {
     net_ip_str(ip, sizeof ip);
     int nin = 0;
     for (int i = 0; i < (int)N_ADC; i++) nin += mixer_in_present[i];
-    sb_printf(s, "ok fs=%lu in=%d/%u clock=%s blocks=%lu late=%lu realign=%lu cpu=%u%% clip=%lu "
-                 "usb=%s%s%s fb=%lu fill=%lu urun=%lu orun=%lu wifi=%s ip=%s ble=%s",
+    sb_printf(s, "ok fs=%lu in=%d/%u clock=%s blocks=%lu late=%lu realign=%lu cpu=%u%% ac3cpu=%u%% clip=%lu "
+                 "usb=%s%s%s@%lu%s fb=%lu fill=%lu urun=%lu orun=%lu wifi=%s ip=%s ble=%s",
               (unsigned long)current_fs(), nin, N_ADC, i2s_clock_present() ? "ok" : "MISSING",
               (unsigned long)engine_stats.blocks, (unsigned long)engine_stats.late_blocks,
-              (unsigned long)engine_stats.tx_realigns, cpu_percent(), (unsigned long)engine_stats.clipped,
+              (unsigned long)engine_stats.tx_realigns, cpu_percent(), ac3_cpu_percent(),
+              (unsigned long)engine_stats.clipped,
               u->mounted ? "mounted" : "off", u->play_streaming ? ",play" : "", u->rec_streaming ? ",rec" : "",
+              (unsigned long)u->usb_fs, u->ok ? (u->resampling ? "(resampled)" : "") : "(muted)",
               (unsigned long)u->feedback_16_16, (unsigned long)u->play_fill_frames,
               (unsigned long)engine_stats.usb_play_underruns, (unsigned long)engine_stats.usb_rec_overruns,
               net_state_str(), ip, ble_connected() ? "connected" : "idle");
@@ -423,8 +513,8 @@ static void cmd_status(sb_t *s) {
     hdmi_status(&h);
     spdif_status_t sp;
     spdif_status(&sp);
-    sb_printf(s, " spdif=%s master=%s tv=%s", spdif_state_name(sp.state), sp.master ? "dir9001" : "pico",
-              h.tv ? (h.sam ? "system-audio" : "connected") : "none");
+    sb_printf(s, " spdif=%s/%s master=%s tv=%s", spdif_state_name(sp.state), spdif_format(),
+              sp.master ? "dir9001" : "pico", h.tv ? (h.sam ? "system-audio" : "connected") : "none");
 }
 
 static bool cmd_hw(args_t *a, sb_t *s) {
@@ -488,9 +578,11 @@ static bool cmd_spdif(args_t *a, sb_t *s) {
     if (a->n >= 2) return err(s, "spdif (status only)");
     spdif_status_t sp;
     spdif_status(&sp);
-    sb_printf(s, "ok state=%s locked=%s master=%s fs=%lu usb=%s switches=%lu", spdif_state_name(sp.state),
-              sp.locked ? "yes" : "no", sp.master ? "dir9001" : "pico", (unsigned long)sp.fs,
-              sp.usb_ok ? "ok" : "muted (not 48 kHz)", (unsigned long)sp.switches);
+    const usb_audio_status_t *u = usb_audio_status();
+    sb_printf(s, "ok state=%s locked=%s master=%s fs=%lu format=%s usb=%s switches=%lu", spdif_state_name(sp.state),
+              sp.locked ? "yes" : "no", sp.master ? "dir9001" : "pico", (unsigned long)sp.fs, spdif_format(),
+              u->ok ? (u->resampling ? "ok (resampled)" : "ok") : "muted (not 44.1/48 kHz)",
+              (unsigned long)sp.switches);
     return true;
 }
 
@@ -532,13 +624,15 @@ static bool cmd_hdmi(args_t *a, sb_t *s) {
 }
 
 static const char help_text[] =
-    "commands (every channel is stereo):\n"
+    "commands (inputs are stereo; the output is 5.1):\n"
     "  status | state | meters | help\n"
     "  in <1-6|usb|spdif> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]   (5 usb, 6 spdif)\n"
     "  master <dB>|up|down|mute|unmute|toggle\n"
-    "  out [gain <dB>] [mute on|off|toggle] [limit <-40..0>|off]   (the stereo output)\n"
+    "  out [gain <dB>] [mute on|off|toggle] [limit <-40..0>|off]   (all six outputs)\n"
+    "  out trim <fl|fr|c|lfe|sl|sr|all> <-20..10>|up|down          (speaker levels)\n"
     "  select <1-6|usb|spdif>|next|prev|master                     (IR selection)\n"
     "  spdif                                                       (S/PDIF receiver, clock master)\n"
+    "  ac3 [drc on|off]                                            (Dolby Digital decoder)\n"
     "  hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]            (TV control)\n"
     "  hw [scan]                                                    (ADC boards, clock)\n"
     "  usbcfg [<rec 0|2> <play 0|2> [16|24]]                       (USB audio; re-enumerates)\n"
@@ -569,6 +663,7 @@ void control_exec(const char *line, char *reply, size_t cap) {
     else if (strcmp(c, "meters") == 0) s.len = control_meters_json(reply, cap);
     else if (strcmp(c, "hw") == 0) cmd_hw(&a, &s);
     else if (strcmp(c, "spdif") == 0) cmd_spdif(&a, &s);
+    else if (strcmp(c, "ac3") == 0) cmd_ac3(&a, &s);
     else if (strcmp(c, "hdmi") == 0) cmd_hdmi(&a, &s);
     else if (strcmp(c, "usbcfg") == 0) cmd_usbcfg(&a, &s);
     else if (strcmp(c, "display") == 0) cmd_display(&a, &s);

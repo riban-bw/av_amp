@@ -160,7 +160,9 @@ void ui_host_status(ui_status_t *st) {
     st->spdif_locked = sp.locked;
     st->spdif_master = sp.master;
     st->fs = sp.master && sp.fs ? sp.fs : AUDIO_FS;
-    st->usb_ok = sp.usb_ok;
+    st->usb_ok = u->ok;
+    st->usb_resampling = u->resampling;
+    control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);
     hdmi_status_t h;
     hdmi_status(&h);
     st->tv = h.tv;

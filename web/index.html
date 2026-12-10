@@ -52,8 +52,9 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
 </header>
 <main>
   <section id="tab-mix">
-    <h2>Output</h2>
+    <h2>Output (5.1)</h2>
     <div id="master"></div>
+    <div id="trims"></div>
     <h2>Inputs (stereo)</h2>
     <div class="tools"><label><input type="checkbox" id="showall"> show inputs not fitted</label></div>
     <div id="inputs"></div>
@@ -88,7 +89,7 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
     </div>
     <div class="card"><b>USB audio (stereo)</b>
       <label>Playback from the computer (input "USB")</label><select id="usb-play"><option value="2">on</option><option value="0">off</option></select>
-      <label>Record to the computer (the mix, before the output limit)</label><select id="usb-rec"><option value="2">on</option><option value="0">off</option></select>
+      <label>Record to the computer (stereo mix; 5.1 folded down; before trims and the output limit)</label><select id="usb-rec"><option value="2">on</option><option value="0">off</option></select>
       <label>Sample size</label><select id="usb-bits"><option value="24">24-bit</option><option value="16">16-bit</option></select>
       <p><button class="t" id="usb-apply">Apply (USB reconnects)</button> <span id="usb-msg" class="db"></span></p>
     </div>
@@ -161,6 +162,20 @@ function buildMaster(){
     v=>cmd("out limit "+(+v?v:"off")));
   box.append(el("div",{class:"row"+(S.sel===0?" sel":"")},[el("span",{class:"name"},"Master"),stereo(f,"mo"),f.db,
     toggle("m","M",o.mute,on=>cmd("out mute "+(on?"on":"off"))),el("div",{class:"opts"},lim)]));
+  // Speaker trims, one row per output with its own meter.
+  const tb=$("#trims");tb.textContent="";
+  const names=["fl","fr","c","lfe","sl","sr"],labels=["Front L","Front R","Centre","LFE","Surround L","Surround R"];
+  names.forEach((k,c)=>{
+    const t=(o.trim||[])[c]||0;
+    const db=el("span",{class:"db"},(t>0?"+":"")+t.toFixed(1));
+    const r=el("input",{type:"range",min:"-20",max:"10",step:"0.5",value:String(t)});
+    r.addEventListener("input",()=>{const v=parseFloat(r.value);db.textContent=(v>0?"+":"")+v.toFixed(1);send("tr"+k,"out trim "+k+" "+v.toFixed(1));});
+    const opts=el("div",{class:"opts"});
+    if(c===2&&S.ac3)opts.append(el("button",{class:"t"+(S.ac3.drc?" on":"")},"Dolby compression"));
+    if(opts.firstChild)opts.firstChild.addEventListener("click",e=>{e.target.classList.toggle("on");cmd("ac3 drc "+(e.target.classList.contains("on")?"on":"off"));});
+    tb.append(el("div",{class:"row"},[el("span",{class:"name"},"Trim "+labels[c]),
+      el("div",{class:"fader"},[r,el("div",{class:"meter"},el("i",{id:"mo"+c}))]),db,el("span"),opts]));
+  });
 }
 function buildInputs(){
   const box=$("#inputs");box.textContent="";
@@ -171,10 +186,13 @@ function buildInputs(){
     const opts=el("div",{class:"opts"});
     const sp=S.spdif;
     if(c.spdif&&sp){
+      const a=S.ac3,dd=a&&a.format==="ac3",bad=a&&a.format==="other";
       opts.append(el("span",{class:"tag"+(sp.master?" ok":"")},
-        sp.master?("S/PDIF "+(sp.fs/1000)+" kHz"):(sp.locked?"S/PDIF locking…":"S/PDIF: no signal")));
+        sp.master?("S/PDIF "+(sp.fs/1000)+" kHz"+(dd?" · Dolby Digital "+a.mode+" → all six outputs":bad?" · unsupported format":"")):(sp.locked?"S/PDIF locking…":"S/PDIF: no signal")));
     }
-    if(c.usb&&sp&&!sp.usb_ok)opts.append(el("span",{class:"tag"},"paused: S/PDIF is not at 48 kHz"));
+    const u=S.status&&S.status.usb;
+    if(c.usb&&sp&&!sp.usb_ok)opts.append(el("span",{class:"tag"},"paused: S/PDIF is not at 44.1 or 48 kHz"));
+    else if(c.usb&&u&&u.resampling)opts.append(el("span",{class:"tag"},"computer at "+(u.fs/1000)+" kHz: resampled"));
     box.append(el("div",{class:"row"+(c.present||c.spdif?"":" absent")+(S.sel===n?" sel":"")},[
       name,stereo(f,"mi"+i),f.db,toggle("m","M",c.mute,on=>cmd(base+" mute "+(on?"on":"off"))),opts]));
   });
@@ -182,11 +200,12 @@ function buildInputs(){
 async function loadState(){
   try{
     const r=await fetch("/api/state");const s=await r.json();
-    const sig=JSON.stringify([s.in,s.out,s.sel,s.spdif&&[s.spdif.master,s.spdif.locked,s.spdif.fs]]);
+    const sig=JSON.stringify([s.in,s.out,s.sel,s.spdif&&[s.spdif.master,s.spdif.locked,s.spdif.fs,s.spdif.usb_ok],
+      s.ac3&&[s.ac3.format,s.ac3.mode,s.ac3.drc],s.status.usb.fs,s.status.usb.resampling]);
     if(!S||sig!==S._sig){S=s;S._sig=sig;if(!document.activeElement||document.activeElement.type!=="range")rebuild();}
     else S.status=s.status;
     const st=s.status;
-    $("#status").textContent=`${s.fs/1000} kHz${s.spdif&&s.spdif.master?" (S/PDIF)":""} · CPU ${st.cpu}% · late ${st.late} · clip ${st.clipped} · USB ${st.usb.mounted?(st.usb.play||st.usb.rec?"streaming":"connected"):"—"} · WiFi ${st.wifi.state} ${st.wifi.ip!=="-"?st.wifi.ip:""} · BLE ${st.ble?"connected":"idle"}${s.hdmi&&s.hdmi.tv?" · TV "+(s.hdmi.sam?"sound here":"connected"):""}`;
+    $("#status").textContent=`${s.fs/1000} kHz${s.spdif&&s.spdif.master?" (S/PDIF)":""} · CPU ${st.cpu}%${s.ac3&&s.ac3.play==="playing"?" · Dolby "+s.ac3.mode+" "+st.ac3_cpu+"%":""} · late ${st.late} · clip ${st.clipped} · USB ${st.usb.mounted?(st.usb.play||st.usb.rec?"streaming":"connected"):"—"} · WiFi ${st.wifi.state} ${st.wifi.ip!=="-"?st.wifi.ip:""} · BLE ${st.ble?"connected":"idle"}${s.hdmi&&s.hdmi.tv?" · TV "+(s.hdmi.sam?"sound here":"connected"):""}`;
   }catch(e){$("#status").textContent="offline";}
 }
 function rebuild(){buildMaster();buildInputs();}
@@ -197,6 +216,7 @@ async function loadMeters(){
     const put=(id,v)=>{const e=document.getElementById(id);if(e)e.style.width=pct(v)+"%";};
     m.in.forEach((p,i)=>{put("mi"+i+"l",p[0]);put("mi"+i+"r",p[1]);});
     put("mol",m.out[0]);put("mor",m.out[1]);
+    m.out.forEach((v,c)=>put("mo"+c,v));
   }catch(e){}
 }
 document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click",()=>{

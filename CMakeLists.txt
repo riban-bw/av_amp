@@ -35,6 +35,8 @@ add_executable(pico_mixer
     src/i2s_programs.c
     src/hw.c
     src/audio_engine.c
+    src/ac3.c
+    src/resample.c
     src/mixer.c
     src/usb_audio.c
     src/usb_descriptors.c
@@ -100,13 +102,15 @@ target_compile_definitions(pico_mixer PRIVATE
     PLL_SYS_VCO_FREQ_HZ=1536000000
     PLL_SYS_POSTDIV1=5
     PLL_SYS_POSTDIV2=2
+    # Core 1 runs the AC-3 decoder in thread mode plus the mixer interrupt.
+    PICO_CORE1_STACK_SIZE=0x1000
 )
 
 target_compile_options(pico_mixer PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
 # The core-1 engine must not call library code in flash: stop GCC turning
 # copy/zero loops into memcpy/memset calls.
-set_source_files_properties(src/audio_engine.c src/i2s.c PROPERTIES
+set_source_files_properties(src/audio_engine.c src/i2s.c src/ac3.c PROPERTIES
     COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns")
 
 # Fail the build if core-1 code reaches flash (calls or const data).
@@ -125,6 +129,7 @@ target_link_libraries(pico_mixer
     hardware_dma
     hardware_flash
     hardware_sync
+    hardware_exception
     hardware_spi
     hardware_adc
     hardware_pwm
@@ -139,9 +144,9 @@ pico_enable_stdio_usb(pico_mixer 0)
 
 pico_set_program_name(pico_mixer "Pico Mixer")
 if(MIXER_WIRELESS)
-    pico_set_program_description(pico_mixer "Stereo mixer with UAC2, HDMI ARC/CEC, WiFi, BLE and IR control")
+    pico_set_program_description(pico_mixer "Mixer, 5.1 out with Dolby Digital, UAC2 44.1/48k, HDMI ARC/CEC, WiFi, BLE and IR control")
 else()
-    pico_set_program_description(pico_mixer "Stereo mixer with UAC2, HDMI ARC/CEC and IR control (no wireless)")
+    pico_set_program_description(pico_mixer "Mixer, 5.1 out with Dolby Digital, UAC2 44.1/48k, HDMI ARC/CEC and IR control (no wireless)")
 endif()
 pico_set_program_version(pico_mixer "0.1.0")
 

@@ -6,5 +6,8 @@ test/test_engine
 test/test_panel
 test/test_usb_desc
 test/pio_dump
+test/test_ac3
+test/test_resample
+test/ac3_51.spdif
 __pycache__/
 *.pyc

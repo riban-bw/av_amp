@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that the core-1 audio code only touches RAM.
 
-Disassembles each function reachable from core1_main and fails if any of them:
+Disassembles each function reachable from core1_main and engine_tick and fails if any of them:
   * lives outside SRAM,
   * branches/calls to code outside SRAM, or
   * has a literal-pool word pointing into flash (XIP), i.e. reads const data from flash.
@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 
-ROOTS = ["core1_main"]
+ROOTS = ["core1_main", "engine_tick"]   # thread mode, and the SysTick handler
 SRAM = (0x20000000, 0x20082000)
 FLASH = (0x10000000, 0x11000000)
 

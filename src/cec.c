@@ -274,17 +274,22 @@ void cec_rx(cec_t *c, const uint8_t *m, int n, uint32_t now) {
         return;
     case OP_REQUEST_SAD: {
         if (bcast) return;
-        // Only 2-channel LPCM: the DIR9001 decodes nothing else, so the TV
-        // must not send Dolby Digital or DTS over ARC.
-        for (int i = 2; i < n; i++) {
-            if ((m[i] & 0x3F) == 1) {
-                // format 1 (LPCM), 2 channels; 32, 44.1, 48 kHz; 16, 20, 24 bit
-                uint8_t b[4] = { OP_REPORT_SAD, (1 << 3) | 1, 0x07, 0x07 };
-                send(c, from, b, 4, 2);
-                return;
+        // 2-channel LPCM and Dolby Digital (AC-3, decoded to 5.1 in firmware).
+        // Not DTS or anything else, so the TV never sends a format we can't play.
+        // One 3-byte descriptor per supported format asked for, in the order asked.
+        uint8_t b[1 + 3 * 4];
+        int k = 1;
+        b[0] = OP_REPORT_SAD;
+        for (int i = 2; i < n && k + 3 <= (int)sizeof b; i++) {
+            int fmt = m[i] & 0x3F;
+            if (fmt == 1) {          // LPCM, 2 channels; 32, 44.1, 48 kHz; 16, 20, 24 bit
+                b[k++] = (1 << 3) | 1; b[k++] = 0x07; b[k++] = 0x07;
+            } else if (fmt == 2) {   // AC-3, up to 6 channels; 32, 44.1, 48 kHz; up to 640 kbit/s
+                b[k++] = (2 << 3) | 5; b[k++] = 0x07; b[k++] = 640 / 8;
             }
         }
-        feature_abort(c, from, op, ABORT_INVALID_OPERAND);
+        if (k > 1) send(c, from, b, k, 2);
+        else feature_abort(c, from, op, ABORT_INVALID_OPERAND);
         return;
     }
     case OP_REQUEST_ARC_INIT:

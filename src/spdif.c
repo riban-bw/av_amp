@@ -2,7 +2,6 @@
 #include "board_config.h"
 #include "i2s.h"
 #include "mixer.h"
-#include "audio_engine.h"
 
 #include <stdio.h>
 #include "pico/stdlib.h"
@@ -10,7 +9,6 @@
 #include "hardware/pwm.h"
 
 #define RATE_WINDOW_MS  100u        // LRCK edges counted over this long
-#define USB_FS_TOL      200u        // Hz: "48 kHz" for USB within this
 #define POLL_MS         10u
 
 static spdif_status_t st;
@@ -75,9 +73,6 @@ static void switch_step(void) {
     // Settled: check the rate (a full window has passed during the settle time).
     uint32_t fs = rate_read();
     st.fs = fs ? snap_rate(fs) : 0;
-    uint32_t d = st.fs > AUDIO_FS ? st.fs - AUDIO_FS : AUDIO_FS - st.fs;
-    st.usb_ok = d <= USB_FS_TOL;
-    engine_params.usb_mute = !st.usb_ok;
     if (st.master && !st.locked) {          // lost the signal while switching: go back
         begin_switch(false);
         return;
@@ -85,8 +80,7 @@ static void switch_step(void) {
     st.state = st.master ? SPDIF_ACTIVE : SPDIF_NONE;
     mixer_in_present[IN_SPDIF] = st.master;
     set_mute(false);
-    printf("spdif: %s clocks, %lu Hz%s\n", st.master ? "DIR9001" : "Pico", (unsigned long)st.fs,
-           st.usb_ok ? "" : " (USB audio off)");
+    printf("spdif: %s clocks, %lu Hz\n", st.master ? "DIR9001" : "Pico", (unsigned long)st.fs);
 }
 
 void spdif_init(void) {
@@ -109,8 +103,6 @@ void spdif_init(void) {
 
     st.state = SPDIF_NONE;
     st.fs = AUDIO_FS;
-    st.usb_ok = true;
-    engine_params.usb_mute = 0;
     mixer_in_present[IN_SPDIF] = false;
     poll_at = get_absolute_time();
     rate_start();
@@ -145,12 +137,7 @@ void spdif_task(void) {
         uint32_t fs = rate_read();
         if (fs) {
             fs = snap_rate(fs);
-            if (fs != st.fs) {
-                st.fs = fs;
-                uint32_t d = fs > AUDIO_FS ? fs - AUDIO_FS : AUDIO_FS - fs;
-                st.usb_ok = d <= USB_FS_TOL;
-                engine_params.usb_mute = !st.usb_ok;
-            }
+            if (fs != st.fs) st.fs = fs;
         }
         break;
     }

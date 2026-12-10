@@ -238,6 +238,7 @@ absolute_time_t get_absolute_time(void) { return now_us; }
 volatile engine_params_t engine_params;
 volatile engine_meters_t engine_meters;
 volatile engine_stats_t engine_stats;
+volatile engine_ac3_t engine_ac3;
 
 settings_t settings;
 static uint8_t adc_mask = 0x0F;     // emulated: four ADC boards fitted
@@ -268,14 +269,28 @@ void hw_refresh_presence(void) {
 void hw_detect_adcs(void) { hw_refresh_presence(); }
 
 // Simulated S/PDIF: the DIR9001 locked (it then becomes the clock master) at a rate.
-static bool spdif_lock = true;
-static uint32_t spdif_fs = 48000;
+static bool spdif_lock = true, spdif_ac3;
+static uint32_t spdif_fs = 48000, usb_fs = 48000;
 static uint32_t spdif_switches;
 static void spdif_sim(void) {
     bool was = mixer_in_present[IN_SPDIF];
     mixer_in_present[IN_SPDIF] = spdif_lock && clock_ok;
     if (was != mixer_in_present[IN_SPDIF]) spdif_switches++;
-    engine_params.usb_mute = mixer_in_present[IN_SPDIF] && spdif_fs != AUDIO_FS;
+    uint32_t clock_fs = mixer_in_present[IN_SPDIF] ? spdif_fs : AUDIO_FS;
+    bool ok = clock_fs == 44100 || clock_fs == 48000;
+    engine_params.usb_mute = !ok;
+    usb_st.usb_fs = usb_fs;
+    usb_st.clock_fs = clock_fs;
+    usb_st.ok = ok;
+    usb_st.resampling = ok && clock_fs != usb_fs;
+    bool dd = spdif_ac3 && mixer_in_present[IN_SPDIF] && spdif_fs <= 48000;
+    engine_ac3.bitstream = dd;
+    engine_ac3.data_type = dd ? 1 : 0;
+    engine_ac3.play = dd ? AC3_PLAYING : AC3_IDLE;
+    engine_ac3.acmod = 7;
+    engine_ac3.lfeon = 1;
+    engine_ac3.bitrate = 448;
+    engine_ac3.fs = dd ? spdif_fs : 0;
     mixer_apply();
 }
 void spdif_status(spdif_status_t *s) {
@@ -284,7 +299,6 @@ void spdif_status(spdif_status_t *s) {
     s->master = mixer_in_present[IN_SPDIF];
     s->state = s->master ? SPDIF_ACTIVE : SPDIF_NONE;
     s->fs = s->master ? spdif_fs : AUDIO_FS;
-    s->usb_ok = s->fs == AUDIO_FS;
     s->switches = spdif_switches;
 }
 const char *spdif_state_name(spdif_state_t s) {
@@ -376,7 +390,9 @@ void ui_host_status(ui_status_t *st) {
     st->spdif_locked = sp.locked;
     st->spdif_master = sp.master;
     st->fs = sp.fs;
-    st->usb_ok = sp.usb_ok;
+    st->usb_ok = u->ok;
+    st->usb_resampling = u->resampling;
+    control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);
     hdmi_status_t h;
     hdmi_status(&h);
     st->tv = h.tv;
@@ -407,17 +423,26 @@ static void simulate_audio(void) {
             sig_level[i][s] += (sig_target[i] - sig_level[i][s]) * 0.3f;
             float raw = (signals_on && mixer_in_present[i]) ? sig_level[i][s] * wob : 0.0f;
             if (!clock_ok && i < (int)N_ADC) raw = 0.0f;
-            if (i == (int)IN_USB && engine_params.usb_mute) raw = 0.0f;   // clocks not at 48 kHz
+            if (i == (int)IN_USB && engine_params.usb_mute) raw = 0.0f;   // clocks not at 44.1/48 kHz
+            if (i == (int)IN_SPDIF && engine_ac3.play == AC3_PLAYING) raw = 0.0f;   // goes to all six below
             float v = raw * engine_params.in_gain[i];
             engine_meters.in[i][s] = v;
             e[s] += v * v;
         }
     }
-    for (int s = 0; s < 2; s++) {
-        float v = (e[s] > 0 ? powf(e[s], 0.5f) : 0.0f) * engine_params.master;
-        float c = engine_params.out_ceil;
-        if (c > 0.0f && v > c) v = c;
-        engine_meters.out[s] = v;
+    // Dolby Digital: a 5.1 programme on all six outputs, at the S/PDIF input gain.
+    float dd[N_OUT] = { 0 };
+    if (engine_ac3.play == AC3_PLAYING && signals_on) {
+        static const float lvl[N_OUT] = { 0.25f, 0.25f, 0.35f, 0.3f, 0.12f, 0.12f };
+        for (int c = 0; c < (int)N_OUT; c++)
+            dd[c] = lvl[c] * (0.7f + 0.3f * js_random()) * engine_params.in_gain[IN_SPDIF];
+    }
+    for (int c = 0; c < (int)N_OUT; c++) {
+        float p = dd[c] * dd[c] + (c < 2 ? e[c] : 0.0f);
+        float v = (p > 0 ? powf(p, 0.5f) : 0.0f) * engine_params.master * engine_params.out_trim[c];
+        float ce = engine_params.out_ceil;
+        if (ce > 0.0f && v > ce) v = ce;
+        engine_meters.out[c] = v;
     }
 }
 
@@ -466,7 +491,8 @@ EXPORT("emu_exec") int emu_exec(void) {
 
 // Simulated hardware: 0 adc mask, 1 clock, 2 usb mounted, 3 usb streaming,
 // 4 wifi link, 5 bluetooth, 6 test signals, 7 board is a Pico 2 W, 8 TV on HDMI,
-// 9 S/PDIF signal (DIR9001 locked), 10 S/PDIF sample rate in Hz.
+// 9 S/PDIF signal (DIR9001 locked), 10 S/PDIF sample rate in Hz,
+// 11 S/PDIF carries Dolby Digital 5.1, 12 USB sample rate chosen by the computer.
 EXPORT("emu_set") void emu_set(int what, int v) {
     switch (what) {
     case 0: adc_mask = (uint8_t)v; hw_refresh_presence(); mixer_apply(); break;
@@ -480,6 +506,8 @@ EXPORT("emu_set") void emu_set(int what, int v) {
     case 8: tv_on = v; break;
     case 9: spdif_lock = v; spdif_sim(); break;
     case 10: spdif_fs = (uint32_t)v; spdif_sim(); break;
+    case 11: spdif_ac3 = v; spdif_sim(); break;
+    case 12: usb_fs = (uint32_t)v; spdif_sim(); break;
     }
 }
 
@@ -496,6 +524,8 @@ EXPORT("emu_get") int emu_get(int what) {
     case 8: return tv_on;
     case 9: return spdif_lock;
     case 10: return (int)spdif_fs;
+    case 11: return spdif_ac3;
+    case 12: return (int)usb_fs;
     }
     return 0;
 }

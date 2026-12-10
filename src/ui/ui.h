@@ -28,9 +28,11 @@ typedef struct {
     bool spdif_locked;       // the DIR9001 reports lock
     bool spdif_master;       // its clocks are in use (the S/PDIF input plays)
     uint32_t fs;             // running sample rate, Hz
-    bool usb_ok;             // the clocks are at 48 kHz: USB audio runs
+    char spdif_fmt[24];      // "PCM", "Dolby 3/2.1", "unsupported", "" (control_spdif_desc)
+    bool usb_ok;             // USB audio runs (clocks at 44.1 or 48 kHz)
+    bool usb_resampling;     // ... resampled: the computer chose the other rate
     // HDMI
-    bool tv;                 // TV connected (hot plug)
+    bool tv;                 // TV connected (answers on DDC)
     char tv_pa[16];          // "1.0.0.0", or "none"
     bool cec_claimed;        // CEC logical address 5 (Audio System)
     bool arc, arc_refused;   // Audio Return Channel running / declined by the TV

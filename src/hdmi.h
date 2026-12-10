@@ -1,4 +1,4 @@
-// HDMI port: CEC, hot plug and EDID. ARC is wired from HDMI pin 14 to an RCA
+// HDMI port: CEC and EDID (the TV is detected over DDC; hot plug is not wired). ARC is wired from HDMI pin 14 to an RCA
 // socket (J20), to be patched into the DIR9001's coax input when wanted.
 //
 // CEC makes the mixer the TV's Audio System: the TV remote's volume and mute
@@ -11,7 +11,7 @@
 
 typedef struct {
     bool cec_on;            // CEC enabled in the settings
-    bool tv;                // the TV's hot-plug signal is present
+    bool tv;                // the TV answers on DDC (connected)
     bool pa_from_edid;      // physical address read from the TV (else set by hand or guessed)
     uint16_t pa;            // physical address in use, 0xFFFF if none
     uint8_t la;             // CEC logical address (5 = Audio System, 15 = none)

@@ -1,4 +1,4 @@
-// Host tests for the core-1 stereo mixer engine (process_block).
+// Host tests for the core-1 mixer engine (process_block, IEC 61937 + AC-3 path).
 // Build and run: make -C test
 #define __not_in_flash_func(f) f
 #define tight_loop_contents() do {} while (0)
@@ -10,12 +10,15 @@
 
 #include "../src/i2s.h"
 uint32_t i2s_rx_ring[RX_RING_WORDS];
-uint32_t i2s_tx_ring[TX_RING_WORDS];
+uint32_t i2s_tx_ring[N_DAC][TX_RING_WORDS];
 uint32_t i2s_spdif_ring[RX_RING_WORDS];
 uint32_t i2s_rx_frame_pos(void) { return 0; }
 uint32_t i2s_tx_frame_pos(void) { return 0; }
 
 #include "../src/audio_engine.c"
+#include "../src/ac3.c"
+
+static const char *const mixer_names[N_OUT] = { "FL", "FR", "C", "LFE", "SL", "SR" };
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("  FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -34,7 +37,9 @@ static void reset_params(void) {
     engine_usb_play_active = false;
     memset((void *)&engine_params, 0, sizeof engine_params);
     engine_params.master = 1.0f;
+    for (uint32_t c = 0; c < N_OUT; c++) engine_params.out_trim[c] = 1.0f;
     memset((void *)&engine_stats, 0, sizeof engine_stats);
+    memset((void *)&engine_ac3, 0, sizeof engine_ac3);
     memset(rx_s, 0, sizeof rx_s);
     memset(sp_s, 0, sizeof sp_s);
     engine_init();
@@ -44,10 +49,12 @@ static int32_t s24(int32_t v) { return (int32_t)((uint32_t)v << 8); }   // 24-bi
 
 // ADC input i (0..3), side 0 = left, 1 = right.
 static int32_t *rx_ch(uint32_t frame, uint32_t in, uint32_t side) { return &rx_s[frame % RING_FRAMES][in * 2 + side]; }
-// DAC output, side 0 = left, 1 = right.
-static int32_t tx_ch(uint32_t frame, uint32_t side) {
-    return (int32_t)i2s_tx_ring[(frame % RING_FRAMES) * TX_WORDS_PER_FRAME + side];
+// Output c (OUT_FL..OUT_SR): DAC c/2, side c&1.
+static int32_t tx_out(uint32_t frame, uint32_t c) {
+    return (int32_t)i2s_tx_ring[c >> 1][(frame % RING_FRAMES) * TX_WORDS_PER_FRAME + (c & 1u)];
 }
+// Front DAC, side 0 = left, 1 = right.
+static int32_t tx_ch(uint32_t frame, uint32_t side) { return tx_out(frame, side); }
 
 // Run n blocks; rx block b is written to tx block b (same frames) for easy comparison.
 static uint32_t blk_counter;
@@ -353,8 +360,187 @@ static void test_spdif(void) {
     CHECK(engine_stats.usb_play_underruns == 0, "underruns %u", engine_stats.usb_play_underruns);
 }
 
+// ---------------------------------------------------------------------------
+// Outputs: trims, centre/surround silent without Dolby Digital
+// ---------------------------------------------------------------------------
+static void test_outputs(void) {
+    printf("stereo inputs feed only the front pair; each output's trim applies to it alone\n");
+    reset_params();
+    for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 0, 0) = s24(0x200000); *rx_ch(f, 0, 1) = s24(0x200000); }
+    engine_params.in_gain[0] = 1.0f;
+    engine_params.out_trim[OUT_FR] = 0.5f;
+    engine_init();
+    run_blocks_drain(700);
+    CHECK(tx_out(5, OUT_FL) == s24(0x200000), "FL %08x", (unsigned)tx_out(5, OUT_FL));
+    CHECK(tx_out(5, OUT_FR) == s24(0x100000), "FR %08x", (unsigned)tx_out(5, OUT_FR));
+    for (uint32_t c = OUT_C; c < N_OUT; c++) CHECK(tx_out(5, c) == 0, "out %u %08x", c, (unsigned)tx_out(5, c));
+}
+
+// ---------------------------------------------------------------------------
+// Dolby Digital over S/PDIF: an IEC 61937 stream made by ffmpeg (see Makefile):
+// 5.1 at 448 kbit/s, a tone per channel: FL 500, FR 700, C 1000, LFE 60,
+// SL 1500, SR 2100 Hz, amplitude 1/8.
+// ---------------------------------------------------------------------------
+static const double ac3_tone[N_OUT] = { 500, 700, 1000, 60, 1500, 2100 };
+static int16_t *bs;
+static uint32_t bs_frames, bs_pos;
+
+static bool load_bitstream(void) {
+    FILE *fp = fopen("ac3_51.spdif", "rb");
+    if (!fp) return false;
+    fseek(fp, 0, SEEK_END);
+    long n = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    bs = malloc((size_t)n);
+    bs_frames = (uint32_t)(fread(bs, 1, (size_t)n, fp) / 4);
+    fclose(fp);
+    return bs_frames > 0;
+}
+
+// Captured output per channel, and the USB record downmix.
+#define CAP_MAX 96000
+static float cap[N_OUT][CAP_MAX], cap_rec[2][CAP_MAX];
+static uint32_t cap_n;
+
+// One block: S/PDIF frames from the bitstream (or `pcm` once it has run out,
+// or always if pcm_only), then the decoder thread runs until it has nothing to do.
+static void ac3_block_step(int32_t pcm, bool corrupt_next) {
+    uint32_t b = blk_counter % RING_BLOCKS;
+    for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+        int32_t *d = sp_s[b * BLOCK_FRAMES + f];
+        if (bs_pos < bs_frames) {
+            d[0] = (int32_t)((uint32_t)(uint16_t)bs[2 * bs_pos] << 16);
+            d[1] = (int32_t)((uint32_t)(uint16_t)bs[2 * bs_pos + 1] << 16);
+            bs_pos++;
+        } else {
+            d[0] = d[1] = pcm;
+        }
+    }
+    run_blocks(1);
+    static bool corrupt_pending;
+    if (corrupt_next) corrupt_pending = true;
+    if (corrupt_pending && iec.len[ac3_rd_buf]) { iec.buf[ac3_rd_buf][100] ^= 0x5A; corrupt_pending = false; }
+    while (engine_ac3_poll()) {}
+    int32_t rec[BLOCK_FRAMES * 2];
+    uint32_t c = spsc_count(&usb_rec_ring);
+    if (c >= BLOCK_FRAMES * 2) spsc_read(&usb_rec_ring, rec, BLOCK_FRAMES * 2);
+    else memset(rec, 0, sizeof rec);
+    for (uint32_t f = 0; f < BLOCK_FRAMES && cap_n < CAP_MAX; f++, cap_n++) {
+        for (uint32_t ch = 0; ch < N_OUT; ch++) cap[ch][cap_n] = (float)tx_out(b * BLOCK_FRAMES + f, ch) / 2147483648.0f;
+        cap_rec[0][cap_n] = (float)rec[2 * f] / 2147483648.0f;
+        cap_rec[1][cap_n] = (float)rec[2 * f + 1] / 2147483648.0f;
+    }
+}
+
+// Amplitude of a tone in x[a..b) (least squares, like a Goertzel at exactly f).
+static double tone_amp(const float *x, uint32_t a, uint32_t b, double f) {
+    double sc = 0, ss = 0;
+    for (uint32_t i = a; i < b; i++) {
+        double w = 2 * M_PI * f * i / AUDIO_FS;
+        sc += x[i] * cos(w);
+        ss += x[i] * sin(w);
+    }
+    return 2.0 * sqrt(sc * sc + ss * ss) / (double)(b - a);
+}
+
+static void test_ac3(void) {
+    printf("Dolby Digital: IEC 61937 bursts found, PCM path muted, 5.1 decoded to six outputs\n");
+    if (!load_bitstream()) {
+        printf("  SKIPPED: ac3_51.spdif missing (needs ffmpeg; make -C test ac3_51.spdif)\n");
+        return;
+    }
+    reset_params();
+    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.ac3_drc = 0;
+    engine_init();
+    run_blocks_drain(700);                                 // fade-in on silence
+    bs_pos = 0;
+    cap_n = 0;
+    bool started = false;
+    uint32_t first_play = 0;
+    int leaked = 0;
+    uint32_t blocks = bs_frames / BLOCK_FRAMES;
+    for (uint32_t i = 0; i < blocks; i++) {
+        ac3_block_step(0, i == blocks / 2);                // one corrupted syncframe half way
+        if (engine_ac3.play == AC3_PLAYING && !started) { started = true; first_play = cap_n; }
+        if (!started)                                      // nothing at all before decoded audio
+            for (uint32_t k = cap_n - BLOCK_FRAMES; k < cap_n; k++)
+                for (uint32_t c = 0; c < N_OUT; c++) leaked += cap[c][k] != 0.0f;
+    }
+    CHECK(leaked == 0, "%d non-zero samples before decoded audio (bitstream played as PCM?)", leaked);
+    CHECK(started, "never started playing");
+    double latency_ms = first_play * 1000.0 / AUDIO_FS;
+    printf("  decoded audio starts %.1f ms after the first burst; frames %u, errors %u, dropped %u, underruns %u\n",
+           latency_ms, engine_ac3.frames, engine_ac3.errors, engine_ac3.dropped, engine_ac3.underruns);
+    CHECK(latency_ms < 80.0, "latency %.1f ms", latency_ms);
+    CHECK(engine_ac3.acmod == 7 && engine_ac3.lfeon == 1 && engine_ac3.bitrate == 448, "mode %u lfe %u %u kbit/s",
+          engine_ac3.acmod, engine_ac3.lfeon, engine_ac3.bitrate);
+    CHECK(engine_ac3.errors == 1, "errors %u (one corrupted frame)", engine_ac3.errors);
+    CHECK(engine_ac3.dropped == 0 && engine_ac3.underruns == 0, "dropped %u underruns %u", engine_ac3.dropped,
+          engine_ac3.underruns);
+    CHECK(engine_ac3.frames + engine_ac3.errors >= bs_frames / 1536 - 1, "frames %u of %u", engine_ac3.frames,
+          bs_frames / 1536);
+
+    // Each channel carries its own tone at -18 dBFS, the others >40 dB down.
+    uint32_t a = first_play + 4800, b = first_play + 4800 + 19200;   // 400 ms, clear of the corrupted frame
+    if (b > cap_n) b = cap_n;
+    for (uint32_t c = 0; c < N_OUT; c++) {
+        double own = tone_amp(cap[c], a, b, ac3_tone[c]), worst = 0;
+        for (uint32_t k = 0; k < N_OUT; k++)
+            if (k != c) worst = fmax(worst, tone_amp(cap[c], a, b, ac3_tone[k]));
+        printf("  %-3s %6.0f Hz: %.4f (want 0.125), others %.1f dB down\n", mixer_names[c], ac3_tone[c], own,
+               20 * log10(own / fmax(worst, 1e-12)));
+        CHECK(fabs(own - 0.125) < 0.125 * 0.06, "%s level %.4f", mixer_names[c], own);
+        CHECK(own / fmax(worst, 1e-12) > 100.0, "%s crosstalk", mixer_names[c]);
+    }
+    // USB record: L = FL + 0.707 (C + SL), R = FR + 0.707 (C + SR).
+    double rl_fl = tone_amp(cap_rec[0], a, b, 500), rl_c = tone_amp(cap_rec[0], a, b, 1000),
+           rl_sl = tone_amp(cap_rec[0], a, b, 1500), rl_lfe = tone_amp(cap_rec[0], a, b, 60),
+           rr_sr = tone_amp(cap_rec[1], a, b, 2100), rr_fl = tone_amp(cap_rec[1], a, b, 500);
+    CHECK(fabs(rl_fl - 0.125) < 0.008 && fabs(rl_c - 0.0884) < 0.006 && fabs(rl_sl - 0.0884) < 0.006,
+          "record L: FL %.4f C %.4f SL %.4f", rl_fl, rl_c, rl_sl);
+    CHECK(fabs(rr_sr - 0.0884) < 0.006 && rr_fl < 0.002 && rl_lfe < 0.002, "record R: SR %.4f FL %.4f LFE %.4f",
+          rr_sr, rr_fl, rl_lfe);
+
+    // Stream ends, PCM returns: decoded audio stops, then PCM plays on the front pair.
+    printf("Dolby Digital stops: back to PCM once the bursts have gone\n");
+    for (int i = 0; i < 600; i++) ac3_block_step(s24(0x100000), false);
+    CHECK(engine_ac3.play == AC3_IDLE, "play state %u", engine_ac3.play);
+    CHECK(!engine_ac3.bitstream, "still a bitstream");
+    CHECK(tx_ch(5, 0) == s24(0x100000), "PCM after AC-3: FL %08x", (unsigned)tx_ch(5, 0));
+    CHECK(tx_out(5, OUT_C) == 0 && tx_out(5, OUT_SL) == 0, "C/SL not silent");
+    CHECK(engine_ac3.underruns == 0, "underruns %u (end of stream is not an underrun)", engine_ac3.underruns);
+
+    // Decoder too slow to keep up (frames dropped): the stream restarts cleanly.
+    printf("Dolby Digital: a stalled decoder drops frames and restarts without playing garbage\n");
+    reset_params();
+    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_init();
+    run_blocks_drain(700);
+    bs_pos = 0;
+    for (uint32_t i = 0; i < blocks; i++) {
+        if (i > 1000 && i < 1600) {                         // the thread doesn't run for 200 ms
+            uint32_t bb = blk_counter % RING_BLOCKS;
+            for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+                int32_t *d = sp_s[bb * BLOCK_FRAMES + f];
+                d[0] = (int32_t)((uint32_t)(uint16_t)bs[2 * bs_pos] << 16);
+                d[1] = (int32_t)((uint32_t)(uint16_t)bs[2 * bs_pos + 1] << 16);
+                bs_pos++;
+            }
+            run_blocks_drain(1);
+        } else {
+            ac3_block_step(0, false);
+        }
+    }
+    CHECK(engine_ac3.dropped > 0 && engine_ac3.underruns == 1, "dropped %u underruns %u", engine_ac3.dropped,
+          engine_ac3.underruns);
+    CHECK(engine_ac3.play == AC3_PLAYING, "did not restart (%u)", engine_ac3.play);
+    free(bs);
+}
+
 int main(void) {
     srand(1);
+    ac3_tables_init();
     test_bit_transpose();
     test_unity_passthrough();
     test_sum_and_gain();
@@ -365,6 +551,8 @@ int main(void) {
     test_meters();
     test_usb_channel_counts();
     test_spdif();
+    test_outputs();
+    test_ac3();
     printf(failures ? "\n%d FAILURE(S)\n" : "\nALL ENGINE TESTS PASSED\n", failures);
     return failures ? 1 : 0;
 }

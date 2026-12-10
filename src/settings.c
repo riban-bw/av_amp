@@ -12,7 +12,7 @@
 #include "hardware/flash.h"
 
 #define SETTINGS_MAGIC    0x584D4950u   // "PIMX"
-#define SETTINGS_VERSION  9u
+#define SETTINGS_VERSION  10u
 #define SAVE_DELAY_MS     3000u
 // Erasing flash blocks interrupts on core 0 for ~50 ms, which would drop USB
 // audio packets (I2S audio on core 1 is unaffected). While USB audio streams,
@@ -82,6 +82,10 @@ bool settings_load(void) {
         for (int i = 0; i < (int)N_IN; i++) {
             mix_input_t *in = &mixer.in[i];
             in->name[NAME_LEN - 1] = 0;
+        }
+        for (int c = 0; c < (int)N_OUT; c++) {
+            float t = mixer.out.trim_db[c];
+            if (!(t >= TRIM_MIN_DB && t <= TRIM_MAX_DB)) mixer.out.trim_db[c] = 0.0f;   // also NaN
         }
         return true;
     }
