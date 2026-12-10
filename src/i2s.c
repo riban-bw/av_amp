@@ -1,5 +1,7 @@
-// I2S capture/playback on PIO, slaved to BCK/LRCK from the master PCM1808.
-// PIO0 SM0 receives all 8 ADC lines, PIO1 SM0 transmits all 8 DAC lines.
+// I2S capture/playback on PIO. The Pico is the clock master: PIO2 makes SCKI,
+// BCK and LRCK from clk_sys (153.6 MHz = 3200 fs), and every converter is a slave.
+// PIO0 SM0 receives all 8 ADC lines, PIO1 SM0 transmits all 8 DAC lines; both
+// follow BCK/LRCK through their GPIO inputs exactly as they would an external master.
 // Each streams through an endless DMA channel into a 4 KiB ring: no
 // interrupts, no chaining.
 
@@ -9,16 +11,24 @@
 #include "hardware/pio.h"
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
+#include "hardware/clocks.h"
+#include <stdio.h>
 
 uint32_t i2s_rx_ring[RING_WORDS] __attribute__((aligned(RING_BYTES)));
 uint32_t i2s_tx_ring[RING_WORDS] __attribute__((aligned(RING_BYTES)));
 
 #define PIO_RX pio0
 #define PIO_TX pio1
+#define PIO_CLK pio2
 #define SM 0u
+#define SM_SCKI 0u
+#define SM_BCK 1u
 
 static uint16_t rx_prog[I2S_PROG_LEN];
 static uint16_t tx_prog[I2S_PROG_LEN];
+static uint16_t scki_prog[CLK_SCKI_PROG_LEN];
+static uint16_t bck_prog[CLK_BCK_PROG_LEN];
+static bool clock_ok;
 static int rx_dma, tx_dma;
 
 static void preload_y(PIO pio, uint sm) {
@@ -29,14 +39,53 @@ static void preload_y(PIO pio, uint sm) {
     pio_sm_exec(pio, sm, pio_encode_out(pio_null, 32));
 }
 
+// Clock outputs: PIO2 SM0 = SCKI, SM1 = BCK + LRCK. Configured stopped, low.
+static void clock_init(void) {
+    i2s_build_clock_programs(scki_prog, bck_prog);
+    // clk_sys must be exactly 3200 fs for exact 256 fs / 64 fs / fs clocks (CMakeLists.txt).
+    clock_ok = clock_get_hz(clk_sys) == AUDIO_SYS_CLK_HZ;
+    if (!clock_ok)
+        printf("i2s: clk_sys is %lu Hz, not %lu: audio clocks disabled\n",
+               (unsigned long)clock_get_hz(clk_sys), (unsigned long)AUDIO_SYS_CLK_HZ);
+
+    pio_program_t ps = { .instructions = scki_prog, .length = CLK_SCKI_PROG_LEN, .origin = -1 };
+    pio_program_t pb = { .instructions = bck_prog, .length = CLK_BCK_PROG_LEN, .origin = -1 };
+    uint off_s = pio_add_program(PIO_CLK, &ps);
+    uint off_b = pio_add_program(PIO_CLK, &pb);
+    pio_sm_claim(PIO_CLK, SM_SCKI);
+    pio_sm_claim(PIO_CLK, SM_BCK);
+
+    const uint pins[3] = { PIN_SCKI, PIN_BCK, PIN_LRCK };
+    for (int i = 0; i < 3; i++) {
+        pio_gpio_init(PIO_CLK, pins[i]);
+        gpio_set_slew_rate(pins[i], GPIO_SLEW_RATE_FAST);
+        gpio_set_drive_strength(pins[i], GPIO_DRIVE_STRENGTH_8MA);
+    }
+
+    pio_sm_config c = pio_get_default_sm_config();
+    sm_config_set_wrap(&c, off_s, off_s + CLK_SCKI_PROG_LEN - 1);
+    sm_config_set_set_pins(&c, PIN_SCKI, 1);
+    sm_config_set_clkdiv_int_frac8(&c, 1, 0);
+    pio_sm_init(PIO_CLK, SM_SCKI, off_s, &c);
+    pio_sm_set_pins_with_mask(PIO_CLK, SM_SCKI, 0, 1u << PIN_SCKI);
+    pio_sm_set_consecutive_pindirs(PIO_CLK, SM_SCKI, PIN_SCKI, 1, true);
+
+    c = pio_get_default_sm_config();
+    sm_config_set_wrap(&c, off_b, off_b + CLK_BCK_PROG_LEN - 1);
+    sm_config_set_sideset(&c, 2, false, false);
+    sm_config_set_sideset_pins(&c, PIN_BCK);          // BCK = GP2, LRCK = GP3
+    sm_config_set_clkdiv_int_frac8(&c, 1, 0);
+    pio_sm_init(PIO_CLK, SM_BCK, off_b, &c);
+    pio_sm_set_pins_with_mask(PIO_CLK, SM_BCK, 0, (1u << PIN_BCK) | (1u << PIN_LRCK));
+    pio_sm_set_consecutive_pindirs(PIO_CLK, SM_BCK, PIN_BCK, 2, true);
+}
+
 void i2s_init(void) {
     i2s_build_programs(rx_prog, tx_prog, PIN_BCK);
 
-    gpio_init(PIN_BCK);
-    gpio_set_dir(PIN_BCK, GPIO_IN);
-    gpio_init(PIN_LRCK);
-    gpio_set_dir(PIN_LRCK, GPIO_IN);
-    // I2S: LRCK low = left. Invert so the programs' frame sync is high for the left slot.
+    clock_init();
+    // The receive/transmit machines read BCK/LRCK back through the GPIO inputs.
+    // I2S: LRCK low = left. Invert the input so the programs' frame sync is high for the left slot.
     gpio_set_inover(PIN_LRCK, GPIO_OVERRIDE_INVERT);
 
     pio_program_t prog_rx = { .instructions = rx_prog, .length = I2S_PROG_LEN, .origin = -1 };
@@ -100,7 +149,14 @@ void i2s_init(void) {
 }
 
 void i2s_start(void) {
-    // PIO0 SM0 and PIO1 SM0 started in the same cycle (RP2350 multi-PIO sync).
+    // Clocks first: both clock machines from the same cycle, so SCKI and BCK keep
+    // a fixed phase (the PCM1808 needs SCKI and LRCK synchronous, any phase).
+    if (clock_ok) {
+        pio_clkdiv_restart_sm_mask(PIO_CLK, (1u << SM_SCKI) | (1u << SM_BCK));
+        pio_enable_sm_mask_in_sync(PIO_CLK, (1u << SM_SCKI) | (1u << SM_BCK));
+    }
+    // PIO0 SM0 and PIO1 SM0 started in the same cycle (RP2350 multi-PIO sync);
+    // each waits for the next frame start.
     pio_enable_sm_multi_mask_in_sync(PIO_RX, 0, 1u << SM, 1u << SM);
 }
 

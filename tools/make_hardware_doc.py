@@ -23,14 +23,14 @@ ADC_DATA = [  # pin, module pin, main-board connection
     (1, "3.3V", "3V3_A"),
     (2, "GND", "GND"),
     (3, "SCK", "SCKI from U2 Bn through RN1/RN2 (47 Ω)"),
-    (4, "LRC", "ADC 1: LRCK out → U5 A1.  ADC 2–8: LRCK from U5 through RN7"),
+    (4, "LRC", "LRCK from U5 Bn through RN7/RN8 (47 Ω)"),
     (5, "OUT", "Pico GP(3+n): ADC 1 → GP4 … ADC 8 → GP11"),
-    (6, "BCK", "ADC 1: BCK out → U3 A1.  ADC 2–8: BCK from U3 through RN3/RN4"),
+    (6, "BCK", "BCK from U3 Bn through RN3/RN4 (47 Ω)"),
 ]
 ADC_CFG = [
     (1, "PMT (FMT)", "GND: I²S format"),
-    (2, "MD1", "ADC 1: JP2 centre (fit 2–3 = GND).  ADC 2–8: GND"),
-    (3, "MD0", "ADC 1: JP1 centre (fit 1–2 = 3V3_A).  ADC 2–8: GND"),
+    (2, "MD1", "GND (every ADC is a slave)"),
+    (3, "MD0", "GND"),
     (4, "GND", "GND"),
     (5, "3.3V", "3V3_A"),
     (6, "5V", "+5V (analogue supply)"),
@@ -47,7 +47,7 @@ DAC_CFG = [
     (1, "A3V3", "not connected (module's own regulator output)"),
     (2, "AGND", "GND"),
     (3, "FMT", "GND: I²S format"),
-    (4, "XSMT", "XSMT net: Pico GP21, R1 10 kΩ to GND (low = soft mute)"),
+    (4, "XSMT", "XSMT net: R1 100 kΩ / C17 1 µF power-on delay, D2 discharge (low = soft mute)"),
     (5, "DEMP", "GND: de-emphasis off"),
     (6, "FLT", "GND: normal-latency filter"),
 ]
@@ -72,9 +72,6 @@ MISC = [  # connector, pin, signal, connection
     ("J34 IR", 1, "OUT", "Pico GP20 (TSOP38238 pin 1)"),
     ("J34 IR", 2, "GND", "TSOP38238 pin 2"),
     ("J34 IR", 3, "VS", "3V3_IR: Pico 3V3 through R2 100 Ω, C12 4.7 µF to GND"),
-    ("JP1 / JP2", 1, "3V3_A", "high"),
-    ("JP1 / JP2", 2, "MD0 / MD1", "to J9 pin 3 / pin 2 (ADC 1 only)"),
-    ("JP1 / JP2", 3, "GND", "low"),
 ]
 
 PANEL = [  # J37 pin, module pin, main-board connection
@@ -85,7 +82,7 @@ PANEL = [  # J37 pin, module pin, main-board connection
     (5, "RES", "R3 10 kΩ to 3V3_A, C13 1 µF to GND (power-on reset)"),
     (6, "DC", "Pico GP22"),
     (7, "CS", "GND (always selected)"),
-    (8, "BLK", "Q1 collector: PNP high-side switch from 3V3_A, PWM from Pico GP21 via R11 1 kΩ; R13 1 kΩ to GND"),
+    (8, "BLK", "3V3_A: backlight always on (GP21 is the PCM1808 SCKI)"),
     (9, "A", "Pico GP0, R4 10 kΩ to 3V3_A, C14 10 nF to GND"),
     (10, "B", "Pico GP1, R5 10 kΩ to 3V3_A, C15 10 nF to GND"),
     (11, "PUSH", "Encoder push (select): R6 10 kΩ to the KEYS node (Pico GP28)"),
@@ -94,17 +91,15 @@ PANEL = [  # J37 pin, module pin, main-board connection
 
 BOM = [  # group, ref, qty, description, example part, notes
     ("Modules", "A1", 1, "Raspberry Pi Pico 2 W, or Pico 2 without wireless", "Raspberry Pi Pico 2 W / Pico 2", "Plugs into two 1×20 sockets on the main board. A plain Pico 2 needs the pico2 firmware build and has no WiFi, Bluetooth or web page"),
-    ("Modules", "M1–M8", 8, "PCM1808 stereo ADC module", "PCM1808 breakout (6-pin data, 6-pin config, 3-pin audio)", "M1 is the clock master"),
+    ("Modules", "M1–M8", 8, "PCM1808 stereo ADC module", "PCM1808 breakout (6-pin data, 6-pin config, 3-pin audio)", "All slaves (MD1 = MD0 = GND): SCKI, BCK and LRCK come from the Pico"),
     ("Modules", "M9–M16", 8, "PCM5102A stereo DAC module", "PCM5102A breakout (6-pin data, 6-pin config, 3-pin audio)", "Clear any solder bridge that fixes FMT, XSMT, DEMP or FLT"),
     ("Modules", "A2", 1, "TPA3118 stereo class-D amplifier board, 2 × 30 W, 12–24 V", "TPA3118D2 2 × 30 W board", "Fed from the Out 1/2 sockets, in parallel with the line output. Set its gain to 20 dB if it has a gain jumper"),
     ("Modules", "PS2", 1, "Buck converter module, adjustable, 3 A", "LM2596 adjustable module", "24 V → 5.15 V for the mixer; set the voltage before connecting"),
     ("Modules", "M17", 1, "2.4 in 320 × 240 TFT (ST7789, SPI) with EC11 rotary encoder and key", "2.4 in TFT + EC11 combination module, 12-pin 0.1 in header", "Front panel: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, KO"),
-    ("Main board: ICs", "U1", 1, "3.3 V LDO regulator, 800 mA, TO-220", "ST LD1117V33", "3V3_A for converters, buffers, oscillator"),
+    ("Main board: ICs", "U1", 1, "3.3 V LDO regulator, 800 mA, TO-220", "ST LD1117V33", "3V3_A for converters, buffers, display"),
     ("Main board: ICs", "U2–U6", 5, "Octal bus transceiver, 74LVC245A, DIP-20", "TI SN74LVC245AN", "Clock distribution; DIR (pin 1) to 3V3_A, OE (pin 19) to GND"),
-    ("Main board: ICs", "X1", 1, "24.576 MHz oscillator, 3.3 V HCMOS output, DIP-8 or DIP-14 can", "any 3.3 V HCMOS 24.576 MHz oscillator", "512 fs for every PCM1808 SCKI"),
     ("Main board: ICs", "D1", 1, "Schottky diode, 1 A", "1N5819", "+5V → Pico VSYS, so USB and the supply can both be connected"),
     ("Main board: ICs", "D2", 1, "Small-signal diode", "1N4148", "Discharges C17 at power-off so the DACs mute before the supply falls"),
-    ("Main board: ICs", "Q1", 1, "PNP transistor, 200 mA, TO-92", "2N3906", "Backlight switch, PWM from GP21"),
     ("Main board: ICs", "F1", 1, "Fuse 5 A slow-blow, 5 × 20 mm, with PCB fuse clips or a panel holder", "", "In the +24V input"),
     ("Main board: ICs", "F2", 1, "Resettable fuse (PPTC), 1.0–1.1 A hold, radial", "Bourns MF-R110 or RXEF100 (1.0 A hold, 2.0 A trip)", "+5V rail after PS2. Order by hold current: check the RXEF marking reads 100, not 050 or 200"),
     ("Main board: ICs", "U7", 1, "Dual comparator, LM393, DIP-8", "TI LM393P", "Speaker relay timer and supply monitor"),
@@ -116,20 +111,20 @@ BOM = [  # group, ref, qty, description, example part, notes
     ("Main board: passives", "RN11, RN12", 2, "Resistor network, 4 × 33 Ω isolated, SIP-8", "Bourns 4308R-102-330", "Series termination on the Pico's DAC data outputs"),
     ("Main board: passives", "R1", 1, "Resistor 100 kΩ, 1/4 W", "", "XSMT power-on delay with C17 (DACs un-mute about 120 ms after power-up)"),
     ("Main board: passives", "R2", 1, "Resistor 100 Ω, 1/4 W", "", "IR receiver supply filter"),
-    ("Main board: passives", "R3–R6, R8, R12", 6, "Resistor 10 kΩ, 1/4 W", "", "Display reset, encoder pull-ups, PUSH ladder leg, KEYS pull-up, Q1 base-emitter"),
+    ("Main board: passives", "R3–R6, R8", 5, "Resistor 10 kΩ, 1/4 W", "", "Display reset, encoder pull-ups, PUSH ladder leg, KEYS pull-up"),
     ("Main board: passives", "R14", 1, "Resistor 100 kΩ, 1/4 W", "", "Supply monitor divider"),
     ("Main board: passives", "R15", 1, "Resistor 33 kΩ, 1/4 W", "", "Supply monitor divider"),
     ("Main board: passives", "R16, R18", 2, "Resistor 1 MΩ, 1/4 W", "", "Supply monitor hysteresis; relay delay"),
     ("Main board: passives", "R17, R20", 2, "Resistor 10 kΩ, 1/4 W", "", "Zener feed; comparator output pull-up"),
     ("Main board: passives", "R19", 1, "Resistor 330 kΩ, 1/4 W", "", "Relay delay"),
     ("Main board: passives", "R21", 1, "Resistor 22 kΩ, 1/4 W", "", "Q2 base"),
-    ("Main board: passives", "R11, R13", 2, "Resistor 1 kΩ, 1/4 W", "", "Q1 base; BLK pull-down (overrides any pull-up on the module)"),
+    ("Main board: passives", "R11–R13", 3, "Resistor 33 Ω, 1/4 W", "", "Series termination on the Pico's clock outputs: SCKI (GP21), BCK (GP2), LRCK (GP3)"),
     ("Main board: passives", "R7", 1, "Resistor 33 kΩ, 1/4 W", "", "KO ladder leg"),
     ("Main board: passives", "R9, R10", 2, "Resistor 33 Ω, 1/4 W", "", "Series termination on display SCK and data"),
     ("Main board: passives", "C1", 1, "Capacitor 470 µF 10 V, electrolytic", "", "+5V bulk"),
     ("Main board: passives", "C2, C3", 2, "Capacitor 10 µF 16 V, electrolytic", "", "U1 input and output (LD1117 needs ≥ 10 µF on the output)"),
     ("Main board: passives", "C4", 1, "Capacitor 47 µF 10 V, electrolytic", "", "3V3_A bulk near the buffers"),
-    ("Main board: passives", "C5–C11", 7, "Capacitor 100 nF, ceramic", "", "One per U2–U6, X1, U1 output"),
+    ("Main board: passives", "C5–C9, C11", 6, "Capacitor 100 nF, ceramic", "", "One per U2–U6, U1 output"),
     ("Main board: passives", "C12", 1, "Capacitor 4.7 µF, ceramic or electrolytic", "", "IR receiver supply filter"),
     ("Main board: passives", "C13", 1, "Capacitor 1 µF, ceramic", "", "Display power-on reset"),
     ("Main board: passives", "C14, C15", 2, "Capacitor 10 nF, ceramic", "", "Encoder A and B debounce"),
@@ -144,8 +139,6 @@ BOM = [  # group, ref, qty, description, example part, notes
     ("Main board: connectors", "J39, J40", 2, "Screw terminal 4-way, 5.08 mm, 10 A", "", "Amplifier outputs in; speakers out"),
     ("Main board: connectors", "J34", 1, "JST XH 3-pin header, vertical", "JST B3B-XH-A", "IR receiver"),
     ("Main board: connectors", "J37", 1, "JST XH 12-pin header, vertical", "JST B12B-XH-A", "Front-panel display and encoder"),
-    ("Main board: connectors", "JP1, JP2", 2, "Pin header 1×3, 0.1 in", "", "ADC 1 MD0 and MD1 select"),
-    ("Main board: connectors", "", 2, "Jumper shunt, 0.1 in", "", "For JP1 and JP2"),
     ("Main board: connectors", "", 2, "Female header 1×20, 0.1 in", "", "Pico socket"),
     ("Main board: connectors", "", 5, "IC socket DIP-20", "", "For U2–U6"),
     ("Main board: connectors", "", 1, "Prototype board, plated through, 160 × 100 mm or larger", "", "Or a custom PCB"),
@@ -173,7 +166,7 @@ POWER = [  # load, rail, current mA (estimate)
     ("8 × PCM5102A modules (VIN)", "+5V", 200),
     ("8 × PCM1808 analogue supply", "+5V", 80),
     ("8 × PCM1808 digital supply", "3V3_A", 50),
-    ("X1 and U2–U6", "3V3_A", 25),
+    ("U2–U6", "3V3_A", 20),
     ("Front-panel display, backlight on", "3V3_A", 70),
 ]
 AMP_MA = 2850      # 2 × 30 W sine into 8 Ω, ≈ 88 % efficient, at 24 V
@@ -285,7 +278,7 @@ def fig_overview():
     for i, y in enumerate(rows):
         n = i + 1
         # --- ADC side ---
-        master = n == 1
+        master = False   # every ADC is a slave; the Pico makes the clocks
         s.rect(150, y - 28, 180, 56, "mod-m" if master else "mod", 4)
         s.text(162, y - 6, f"ADC {n}  ·  M{n}", "start", "b")
         s.text(162, y + 13, "PCM1808 · clock master" if master else "PCM1808 · slave", "start",
@@ -307,8 +300,9 @@ def fig_overview():
         # cables to board
         s.line(334, y - 12, 470, y - 12, "clk" if master else "w")
         s.line(334, y + 12, 470, y + 12, "w dash")
-        if master:
-            s.text(402, y - 18, "BCK, LRCK out →", "middle", "sm clkt")
+        s.line(334, y - 12, 470, y - 12, "clk")
+        if n == 1:
+            s.text(402, y - 18, "← SCKI, BCK, LRCK", "middle", "sm clkt")
         if n == 2:
             s.text(402, y - 18, "data", "middle", "sm")
             s.text(402, y + 26, "config + 5 V", "middle", "sm")
@@ -348,18 +342,18 @@ def fig_overview():
     # blocks on the board
     s.rect(560, 96, 160, 146, "blk", 4)
     s.text(640, 122, "A1  Pico 2 W", "middle", "b")
-    s.text(640, 146, "GP2, GP3 ← BCK, LRCK", "middle", "sm")
+    s.text(640, 146, "GP2, GP3, GP21 → clocks", "middle", "sm")
     s.text(640, 166, "GP4–GP11 ← ADC OUT", "middle", "sm")
     s.text(640, 186, "GP12–GP19 → DAC DIN", "middle", "sm")
     s.text(640, 206, "GP20 IR receiver", "middle", "sm")
-    s.text(640, 226, "GP0,1,21,22,26–28 panel", "middle", "sm")
+    s.text(640, 226, "GP0, 1, 22, 26–28 panel", "middle", "sm")
     s.rect(560, 262, 160, 150, "blk-c", 4)
     s.text(640, 288, "Clock distribution", "middle", "b clkt")
-    s.text(640, 312, "X1 24.576 MHz → U2", "middle", "sm")
-    s.text(640, 332, "→ SCKI, ADC 1–8", "middle", "sm")
-    s.text(640, 356, "J1 BCK → U3, U4", "middle", "sm")
-    s.text(640, 376, "J1 LRCK → U5, U6", "middle", "sm")
-    s.text(640, 396, "→ ADC 2–8, DAC 1–8", "middle", "sm")
+    s.text(640, 312, "GP21 SCKI 12.288 MHz → U2", "middle", "sm")
+    s.text(640, 332, "→ ADC 1–8", "middle", "sm")
+    s.text(640, 356, "GP2 BCK → U3, U4", "middle", "sm")
+    s.text(640, 376, "GP3 LRCK → U5, U6", "middle", "sm")
+    s.text(640, 396, "→ ADC 1–8, DAC 1–8", "middle", "sm")
     s.rect(560, 448, 160, 110, "blk-p", 4)
     s.text(640, 474, "Power", "middle", "b pwrt")
     s.text(640, 498, "24 V → F1 → PS2 buck", "middle", "sm")
@@ -412,9 +406,9 @@ def buffer_column(s, c, title, rows, ic_breaks, ic_names, src=None, loop=None, t
             s.line(tri + 82, y, tri + 92, y, "clk")
             s.text(tri + 96, y + 4, label, "start", "sm")
     top_bus = ys[0]
-    if src and src[0] == "osc":
-        s.rect(c - 4, 62, 112, 30, "comp", 3)
-        s.text(c + 52, 81, "X1  24.576 MHz", "middle", "sm b")
+    if src and src[0] == "pico":
+        s.rect(c - 4, 62, 170, 30, "comp", 3)
+        s.text(c + 81, 81, src[1], "middle", "sm b")
         s.line(x_bus, 92, x_bus, ys[-1], "clk")
         first = 0
     else:
@@ -429,7 +423,7 @@ def buffer_column(s, c, title, rows, ic_breaks, ic_names, src=None, loop=None, t
     for i in range(first, len(rows)):
         y = ys[i]
         s.line(x_bus, y, tri, y, "clk")
-        if not (src[0] == "osc" and i == len(rows) - 1):
+        if not (src[0] == "pico" and i == len(rows) - 1):
             s.dot(x_bus, y, "dotc")
     if tap:
         yt = ys[-1] + 30
@@ -439,12 +433,12 @@ def buffer_column(s, c, title, rows, ic_breaks, ic_names, src=None, loop=None, t
 
 
 def fig_clocks():
-    s = Svg(1240, 500, "Clock distribution: X1 feeds U2 which drives SCKI of all eight ADCs. "
-            "BCK and LRCK from ADC 1 each enter one buffer channel whose output feeds the remaining "
-            "channels and the Pico; every other output drives one converter through 47 ohms.", 1000)
+    s = Svg(1240, 500, "Clock distribution: the Pico makes all three clocks. GP21 (SCKI, 12.288 MHz) feeds "
+            "every input of U2, GP2 (BCK) every input of U3 and U4, and GP3 (LRCK) every input of U5 and U6, "
+            "each through 33 ohms; every buffer output drives one converter through 47 ohms.", 1000)
     # SCKI
     rows = [(k, f"J{k + 1}.3 · ADC {k + 1} SCK") for k in range(8)]
-    buffer_column(s, 30, "SCKI · 24.576 MHz", rows, [0], ["U2"], src=("osc", None))
+    buffer_column(s, 30, "SCKI · 12.288 MHz", rows, [0], ["U2"], src=("pico", "A1 GP21 → R11 33 Ω"))
     # buffer power detail under the SCKI column
     x, y = 90, 340
     s.text(30, 318, "U2–U6, each", "start", "sm b")
@@ -470,15 +464,13 @@ def fig_clocks():
     s.dot(x + 30, y - 8, "dotp")
     s.cap_v(x + 150, y - 8, "pwr", 40, "100 nF")
     # BCK
-    rows = [(0, None)] + [(k, f"J{k + 1}.6 · ADC {k + 1}") for k in range(1, 8)] + \
+    rows = [(k, f"J{k + 1}.6 · ADC {k + 1}") for k in range(8)] + \
            [(k, f"J{17 + k}.2 · DAC {k + 1}") for k in range(8)]
-    buffer_column(s, 430, "BCK · 3.072 MHz", rows, [0, 8], ["U3", "U4"],
-                  src=("flag", "J1.6 ← ADC 1"), loop="BCK_INT", tap="→ Pico GP2 (pin 4)")
+    buffer_column(s, 430, "BCK · 3.072 MHz", rows, [0, 8], ["U3", "U4"], src=("pico", "A1 GP2 → R12 33 Ω"))
     # LRCK
-    rows = [(0, None)] + [(k, f"J{k + 1}.4 · ADC {k + 1}") for k in range(1, 8)] + \
+    rows = [(k, f"J{k + 1}.4 · ADC {k + 1}") for k in range(8)] + \
            [(k, f"J{17 + k}.4 · DAC {k + 1}") for k in range(8)]
-    buffer_column(s, 830, "LRCK · 48 kHz", rows, [0, 8], ["U5", "U6"],
-                  src=("flag", "J1.4 ← ADC 1"), loop="LRCK_INT", tap="→ Pico GP3 (pin 5)")
+    buffer_column(s, 830, "LRCK · 48 kHz", rows, [0, 8], ["U5", "U6"], src=("pico", "A1 GP3 → R13 33 Ω"))
     return s.svg()
 
 
@@ -489,8 +481,8 @@ PICO_LEFT = [  # pin, name, (kind, label)
     (1, "GP0", ("w", "J37.9 · encoder A")),
     (2, "GP1", ("w", "J37.10 · encoder B")),
     (3, "GND", ("g", None)),
-    (4, "GP2", ("clk", "BCK_INT")),
-    (5, "GP3", ("clk", "LRCK_INT")),
+    (4, "GP2", ("clk", "BCK out → R12 → U3, U4")),
+    (5, "GP3", ("clk", "LRCK out → R13 → U5, U6")),
     (6, "GP4", ("w", "J1.5 · ADC 1 OUT")),
     (7, "GP5", ("w", "J2.5 · ADC 2 OUT")),
     (8, "GND", ("g", None)),
@@ -521,7 +513,7 @@ PICO_RIGHT = [
     (30, "RUN", ("nc", None)),
     (29, "GP22", ("lbl", "J37.6 · display DC")),
     (28, "GND", ("g", None)),
-    (27, "GP21", ("lbl", "R11 → Q1 · backlight PWM (sheet 5)")),
+    (27, "GP21", ("lbl", "SCKI out → R11 → U2 (sheet 2)")),
     (26, "GP20", ("ir", None)),
     (25, "GP19", ("r", "J24.3 · DAC 8 DIN")),
     (24, "GP18", ("r", "J23.3 · DAC 7 DIN")),
@@ -533,7 +525,7 @@ PICO_RIGHT = [
 
 def fig_pico():
     s = Svg(1240, 690, "Pico 2 W pin connections: ADC data on GP4 to GP11, DAC data on GP12 to GP19 through "
-            "33 ohm resistors, clocks on GP2 and GP3, IR on GP20, front panel on GP0, GP1, GP21, GP22 and "
+            "33 ohm resistors, clock outputs on GP2 (BCK), GP3 (LRCK) and GP21 (SCKI), IR on GP20, front panel on GP0, GP1, GP22 and "
             "GP26 to GP28, supply into VSYS. DAC soft mute XSMT comes from an RC delay with a discharge diode.", 1000)
     x0, x1, py, pp = 520, 700, 92, 22
     s.rect(x0, 70, x1 - x0, 20 * pp + 16, "blk", 6)
@@ -640,7 +632,7 @@ def fig_pico():
 def fig_panel():
     s = Svg(1240, 660, "Front panel: J37 connects the ST7789 display and EC11 encoder module. SCK and data from "
             "GP26 and GP27 through 33 ohm resistors, DC from GP22, CS to ground, backlight and VCC to 3V3_A, reset "
-            "from an RC, backlight through PNP Q1 from GP21, encoder A and B to GP0 and GP1 with pull-ups, PUSH and KO through 10k and 33k to GP28.", 1000)
+            "from an RC, encoder A and B to GP0 and GP1 with pull-ups, PUSH and KO through 10k and 33k to GP28.", 1000)
     y0, pitch, jx = 70, 48, 900
     ys = [y0 + i * pitch for i in range(12)]
     s.rect(jx, y0 - 20, 44, 11 * pitch + 40, "conn")
@@ -652,7 +644,7 @@ def fig_panel():
         s.text(jx + 56, y + 4, mod, "start", "sm b")
     s.text(jx + 130, y0 - 30, "→ W51 → module M17", "start", "sm")
     notes = {0: "", 1: "logic + backlight", 2: "", 3: "", 4: "active low", 5: "low = command",
-             6: "chip select held low", 7: "backlight, 25 kHz PWM", 8: "", 9: "", 10: "encoder push: select",
+             6: "chip select held low", 7: "backlight always on", 8: "", 9: "", 10: "encoder push: select",
              11: "key: back"}
     for i, y in enumerate(ys):
         if notes[i]:
@@ -676,30 +668,9 @@ def fig_panel():
     # 2 VCC
     s.line(760, ys[1], jx, ys[1], "pwr")
     s.text(754, ys[1] + 4, "3V3_A", "end", "sm b pwrt")
-    # 8 BLK: PNP high-side switch Q1
-    y = ys[7]
-    pico(y, "GP21 · pin 27 · PWM")
-    s.line(250, y, 440, y)
-    s.res_h(440, y, "w", 40)
-    s.text(460, y - 10, "R11 1 kΩ", "middle", "pin")
-    s.line(480, y, 688, y)
-    s.dot(640, y)
-    s.res_v(640, y - 30, "w", 30)
-    s.text(632, y - 10, "R12 10 kΩ", "end", "pin")
-    s.circle(700, y, 17, "comp")
-    s.line(688, y - 9, 688, y + 9, "comp-l")
-    s.line(688, y - 4, 712, y - 16, "comp-l")
-    s.line(688, y + 4, 712, y + 16, "comp-l")
-    s.add(f'<polygon points="694,{y-5} 701,{y-12} 703,{y-6}" class="arrow"/>')
-    s.poly([(712, y - 16), (712, y - 30)], "pwr")
-    s.line(640, y - 30, 712, y - 30, "pwr")
-    s.text(676, y - 36, "3V3_A", "middle", "sm b pwrt")
-    s.text(700, y + 34, "Q1 2N3906", "middle", "pin")
-    s.poly([(712, y + 16), (712, y + 22), (740, y + 22), (740, y), (jx, y)])
-    s.dot(820, y)
-    s.res_v(820, y, "w", 26)
-    s.gnd(820, y + 26)
-    s.text(828, y + 18, "R13 1 kΩ", "start", "pin")
+    # 8 BLK: always on (GP21 is the PCM1808 SCKI now)
+    s.line(760, ys[7], jx, ys[7], "pwr")
+    s.text(754, ys[7] + 4, "3V3_A", "end", "sm b pwrt")
     # 3 SCL, 4 SDA
     for i, (gp, ref) in ((2, ("GP26 · pin 31 · SPI1 SCK", "R9 33 Ω")), (3, ("GP27 · pin 32 · SPI1 TX", "R10 33 Ω"))):
         y = ys[i]
@@ -821,7 +792,7 @@ def fig_power():
         s.cap_v(x, yl, "pwr", 36, lbl, polar=pol)
     s.text(1036, yl + 4, "3V3_A → J1–J8 pin 1,", "start", "sm b pwrt")
     s.text(1036, yl + 22, "J9–J16 pin 5, U2–U6,", "start", "sm b pwrt")
-    s.text(1036, yl + 40, "X1, J37, Q1, JP1/JP2", "start", "sm b pwrt")
+    s.text(1036, yl + 40, "J37 (display)", "start", "sm b pwrt")
     # VSYS
     s.line(580, yv, 640, yv, "pwr")
     s.add(f'<polygon points="640,{yv-8} 640,{yv+8} 660,{yv}" class="comp"/>')
@@ -1165,11 +1136,11 @@ def page():
 <body>
 <header class="band"><div class="wrap">
 <h1>Pico Mixer hardware</h1>
-<p class="lead">One main board carries the Pico 2 W, the clock buffers and the power supply. Eight PCM1808 and eight PCM5102A modules plug into it with JST XH cables, and each module's audio lead is wired straight to a pair of RCA sockets. ADC 1 generates the clocks for everything, a display with a rotary encoder on the front panel runs the menus, and a 2 × 30 W amplifier on DAC 1 drives a pair of speakers from the same 24 V supply.</p>
+<p class="lead">One main board carries the Pico 2 W, the clock buffers and the power supply. Eight PCM1808 and eight PCM5102A modules plug into it with JST XH cables, and each module's audio lead is wired straight to a pair of RCA sockets. The Pico generates every clock, a display with a rotary encoder on the front panel runs the menus, and a 2 × 30 W amplifier on DAC 1 drives a pair of speakers from the same 24 V supply.</p>
 <div class="figs">
 <div><b>16 in · 16 out</b><span>8 PCM1808, 8 PCM5102A</span></div>
 <div><b>2 × 30 W</b><span>speakers, alongside Out 1/2</span></div>
-<div><b>ADC 1</b><span>clock master, 24.576 MHz SCKI</span></div>
+<div><b>Pico</b><span>clock master, 12.288 MHz SCKI</span></div>
 <div><b>{n_cables} cables</b><span>JST XH, straight through</span></div>
 <div><b>≈ {total_ma / 1000:.1f} A</b><span>at full power, from a 24 V 4 A supply</span></div>
 </div>
@@ -1183,27 +1154,27 @@ def page():
 <div class="sheet"><h2>Every module connects to the main board with two 6-way cables</h2><small>Sheet 1 of 6</small></div>
 <p>The data cable carries clocks, audio data and the logic supply. The config cable sets the module's strap pins from the main board, and on the ADCs it also carries 5 V. Audio never passes through the main board.</p>
 <figure><div class="scroll draw">{fig_overview()}</div>
-<figcaption>Solid line: data cable (J1–J8, J17–J24). Dashed line: config cable (J9–J16, J25–J32). Red: the cable carries clocks. ADC 1's data cable carries BCK and LRCK <em>out</em> of the module; every other module receives them.</figcaption></figure>
+<figcaption>Solid line: data cable (J1–J8, J17–J24). Dashed line: config cable (J9–J16, J25–J32). Red: the cable carries clocks. Every module receives its clocks from the main board; all ADCs are slaves.</figcaption></figure>
 </div></section>
 
 <section id="clocks" class="band"><div class="wrap">
 <div class="sheet"><h2>Each converter gets its own buffered copy of every clock</h2><small>Sheet 2 of 6</small></div>
-<p>X1 drives all eight inputs of U2, giving one SCKI output per ADC. ADC 1 drives one buffer channel each for BCK and LRCK. That channel's output (BCK_INT, LRCK_INT) feeds the other buffer inputs and the Pico. Every other output drives one cable through 47 Ω, so no converter output ever drives more than one input.</p>
+<p>The Pico is the clock master. Its system clock runs at 153.6 MHz, exactly 3200 × 48 kHz and derived from its own 12 MHz crystal, and PIO makes SCKI (256 fs, 12.288 MHz) on GP21, BCK (64 fs) on GP2 and LRCK on GP3. Each pin drives all the inputs of its buffers through a 33 Ω resistor (R11–R13). Every buffer output drives one cable through 47 Ω, so each converter gets its own copy of every clock.</p>
 <figure><div class="scroll draw">{fig_clocks()}</div>
-<figcaption>Small numbers are 74LVC245A pin numbers: inputs A1–A8 on pins 2–9, outputs B1–B8 on pins 18–11. Series resistors are 47 Ω: RN1–RN2 on U2, RN3–RN4 on U3, RN5–RN6 on U4, RN7–RN8 on U5, RN9–RN10 on U6 (4 resistors per network, in channel order). Every buffer has <b>pin 1 (DIR) tied to 3V3_A</b>, pin 19 (OE) and pin 10 to GND, pin 20 to 3V3_A, and 100 nF from pin 20 to pin 10.</figcaption></figure>
+<figcaption>Small numbers are 74LVC245A pin numbers: inputs A1–A8 on pins 2–9, outputs B1–B8 on pins 18–11. Series resistors are 47 Ω: RN1–RN2 on U2, RN3–RN4 on U3, RN5–RN6 on U4, RN7–RN8 on U5, RN9–RN10 on U6 (4 resistors per network, in channel order). SCKI alternates 12- and 13-cycle periods of the 153.6 MHz clock; every four SCKI periods (one BCK, and one PCM1808 modulator clock) are exactly 50 cycles. Every buffer has <b>pin 1 (DIR) tied to 3V3_A</b>, pin 19 (OE) and pin 10 to GND, pin 20 to 3V3_A, and 100 nF from pin 20 to pin 10.</figcaption></figure>
 </div></section>
 
 <section id="pico" class="band"><div class="wrap">
 <div class="sheet"><h2>The Pico reads 8 ADC lines and drives 8 DAC lines</h2><small>Sheet 3 of 6</small></div>
 <p>Pin numbers are the Pico's physical pins, top view with USB at the top. ADC data lines connect directly; the firmware enables the internal pull-ups and uses them to detect missing ADC boards. DAC data lines go through RN11 (GP12–GP15) and RN12 (GP16–GP19).</p>
 <figure><div class="scroll draw">{fig_pico()}</div>
-<figcaption>A plain Pico 2 (no WiFi or Bluetooth) has the same pinout and plugs into the same socket; build the firmware with <code>-DPICO_BOARD=pico2</code>. XSMT is shared by all eight DACs. R1 and C17 hold them muted for about 120 ms after power-up; by then the firmware is already fading the audio in from silence. D2 empties C17 as the supply falls, so the DACs mute before they lose power. GP21, which used to drive XSMT, now dims the display.</figcaption></figure>
+<figcaption>A plain Pico 2 (no WiFi or Bluetooth) has the same pinout and plugs into the same socket; build the firmware with <code>-DPICO_BOARD=pico2</code>. XSMT is shared by all eight DACs. R1 and C17 hold them muted for about 120 ms after power-up; by then the firmware is already fading the audio in from silence. D2 empties C17 as the supply falls, so the DACs mute before they lose power. GP21, which used to drive XSMT and then the backlight, is now SCKI.</figcaption></figure>
 </div></section>
 
 <section id="power" class="band"><div class="wrap">
 <div class="sheet"><h2>One 24 V supply feeds the amplifier and, through a buck converter, the mixer</h2><small>Sheet 4 of 6</small></div>
 <figure><div class="scroll draw">{fig_power()}</div>
-<figcaption>PS2 is a ready-made buck module; L1 and C1 filter its 150 kHz ripple off the +5V rail. D1 lets the Pico take power from USB or the +5V rail, whichever is higher. With only USB connected, the Pico runs but the converters are unpowered; the firmware then reports clock=MISSING.</figcaption></figure>
+<figcaption>PS2 is a ready-made buck module; L1 and C1 filter its 150 kHz ripple off the +5V rail. D1 lets the Pico take power from USB or the +5V rail, whichever is higher. With only USB connected, the Pico runs and makes the clocks, but the converters are unpowered, so the ADC scan finds no boards.</figcaption></figure>
 <div class="grid"><div><h3>Power budget</h3><p class="sub" style="color:var(--dim);font-size:14px">Estimates from typical datasheet figures; measure on first power-up.</p>{power_table()}
 </div>
 <div><h3>Supply, fuses and regulators</h3><p>The amplifier's figure is continuous full power on both channels; music averages far less, so a 24 V 4 A supply has ample margin. F1 protects the 24 V wiring; F2 protects the mixer's +5V wiring if a cable is plugged in shorted.</p><p>Set PS2 to 5.15 V with nothing connected to its output. That covers F2's drop (up to about 0.2 V; F2 can be an MF-R110 or an RXEF100) and keeps the PCM1808 analogue supply above its 4.5 V minimum. Check +5V at the furthest ADC config connector with everything running.</p><p>U1 dissipates about (5.15 − 3.3) V × 145 mA ≈ 0.27 W, about a 15 °C rise in free air, so it needs no heatsink.</p></div>
@@ -1211,10 +1182,10 @@ def page():
 </div></section>
 
 <section id="panel" class="band"><div class="wrap">
-<div class="sheet"><h2>The display and encoder need seven Pico pins</h2><small>Sheet 5 of 6</small></div>
-<p>The front panel is a 2.4-inch ST7789 TFT (320 × 240) and EC11 encoder module on one 12-way cable. Its chip select is tied low and its reset comes from an RC on the main board, so the display uses SPI clock, SPI data, DC and a PWM pin that dims the backlight through Q1. The encoder's push (select) and the KO key (back) share one ADC pin on a resistor ladder. The encoder takes over GP0 and GP1, so the firmware's console moves from the debug UART to USB.</p>
+<div class="sheet"><h2>The display and encoder need six Pico pins</h2><small>Sheet 5 of 6</small></div>
+<p>The front panel is a 2.4-inch ST7789 TFT (320 × 240) and EC11 encoder module on one 12-way cable. Its chip select is tied low and its reset comes from an RC on the main board, and its backlight is always on, so the display uses only SPI clock, SPI data and DC. When the panel is idle the firmware blanks the screen with the ST7789's display-off command. The encoder's push (select) and the KO key (back) share one ADC pin on a resistor ladder. The encoder takes over GP0 and GP1, so the firmware's console moves from the debug UART to USB.</p>
 <figure><div class="scroll draw">{fig_panel()}</div>
-<figcaption>Red: SPI at 37.5 MHz, kept under 30 cm. The firmware drives the display in SPI mode 3, which an ST7789 needs when CS is held low. A <a href="https://claude.ai/artifact/9xQqh2L7WyJFeVWLXmJyVz">browser emulator</a> of the menu runs the firmware's own UI code.</figcaption></figure>
+<figcaption>Red: SPI at 38.4 MHz, kept under 30 cm. The firmware drives the display in SPI mode 3, which an ST7789 needs when CS is held low. A <a href="https://claude.ai/artifact/9xQqh2L7WyJFeVWLXmJyVz">browser emulator</a> of the menu runs the firmware's own UI code.</figcaption></figure>
 <div style="margin-top:22px">{pin_table("Front panel · J37 ↔ module P4", "Module header: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, KO", PANEL)}</div>
 </div></section>
 
@@ -1237,15 +1208,15 @@ def page():
 <div class="scroll draw" style="max-width:560px">{fig_audio()}</div>
 <table class="stack" style="margin-top:10px"><thead><tr><th>Pin</th><th>Module</th><th>RCA</th></tr></thead><tbody>
 {"".join(f"<tr><td class=n>{p}</td><td>{e(m)}</td><td>{e(c)}</td></tr>" for p, m, c in AUDIO)}</tbody></table></div>
-<div class="pt"><h3>Other main-board connectors</h3><p class="sub">Power, IR, amplifier, speakers and ADC 1 mode jumpers. The front-panel connector J37 is on sheet 5.</p>{misc_table()}</div>
+<div class="pt"><h3>Other main-board connectors</h3><p class="sub">Power, IR, amplifier and speakers. The front-panel connector J37 is on sheet 5.</p>{misc_table()}</div>
 </div>
 </div></section>
 
 <section id="build" class="band"><div class="wrap">
 <div class="sheet"><h2>Check these before power-up</h2><small>Build notes</small></div>
 <ul class="notes">
-<li><b>DIR to 3V3_A on every buffer</b>U2–U6 are 74LVC245A bus transceivers. Pin 1 (DIR) must be high so data flows from the A pins (2–9) to the B pins (18–11). If DIR is low, the cable side drives back into the oscillator and ADC 1, and outputs fight. Check it with a meter before fitting the chips.</li>
-<li><b>Check ADC 1's mode pins</b>JP1 and JP2 set ADC 1's MD0 and MD1. The fitted default (MD1 = 0, MD0 = 1) assumes that is "master, 512 fs". Confirm this in the PCM1808 datasheet's mode table and move the jumpers if it differs. ADC 2–8 must be slaves (MD1 = MD0 = 0).</li>
+<li><b>DIR to 3V3_A on every buffer</b>U2–U6 are 74LVC245A bus transceivers. Pin 1 (DIR) must be high so data flows from the A pins (2–9) to the B pins (18–11). If DIR is low, the cable side drives back into the Pico's clock pins, and outputs fight. Check it with a meter before fitting the chips.</li>
+<li><b>Every ADC is a slave</b>MD1 and MD0 are grounded on every ADC config connector (slave mode, SCKI ratio detected automatically). The PCM1808 reads them only at power-on. ADC data is valid about 190 ms after SCKI starts; the firmware waits 250 ms before scanning for ADC boards.</li>
 <li><b>Clear the DAC solder bridges</b>Many PCM5102A boards have solder-bridge pads on the back that tie FMT, XSMT, DEMP or FLT high or low. Leave them open: the config cable sets those pins, and a bridged XSMT would defeat the mute. Leave A3V3 unconnected.</li>
 <li><b>XH on 0.1 inch holes</b>JST XH has a 2.50 mm pitch and the module headers 2.54 mm. Across six pins that is 0.2 mm, which fits the module holes. Solder each XH header with pin 1 at the first-listed pin.</li>
 <li><b>Buy same-side cables</b>Pre-made XH cables come as same-side (pin 1 to pin 1) or reversed. These must all be same-side. Crimping your own needs 64 XHP-6, 17 XHP-3 and 2 XHP-12 housings and about 470 SXH-001T-P0.6 contacts.</li>
@@ -1254,7 +1225,7 @@ def page():
 <li><b>Speaker wiring</b>The amplifier's outputs are bridged: both terminals of each channel carry signal. Never connect a speaker − to GND, to the case or to the other channel's −. Use binding posts insulated from a metal panel. 4 Ω or 8 Ω speakers both work; at 4 Ω the board may reach its thermal limit on long, loud passages.</li>
 <li><b>Before connecting speakers</b>Power up with a meter across J40.1–J40.2 set to continuity: it should open, then close about a second later. Unplug the supply: it should open at once. Set PS2 to 5.15 V before connecting it to the board.</li>
 <li><b>Keep the amplifier away from the inputs</b>Mount A2 at the opposite end from the PCM1808 modules and the Pico's antenna, run W53 and the speaker wires straight out, and keep them away from the audio leads.</li>
-<li><b>Front-panel keys and backlight</b>PUSH is the encoder's push switch (select) and KO the separate key (back); both close to the module's GND. Q1 drives BLK from 3V3_A, and R13 holds BLK low when Q1 is off, so dimming works whether the module's BLK pin feeds a transistor with its own pull-up or the LEDs directly.</li>
+<li><b>Front-panel keys and backlight</b>PUSH is the encoder's push switch (select) and KO the separate key (back); both close to the module's GND. BLK goes straight to 3V3_A: the backlight is always on, and there is no brightness control.</li>
 <li><b>XSMT no longer needs a Pico pin</b>R1, C17 and D2 un-mute the DACs about 120 ms after power-up and mute them as the supply falls. Leave any XSMT pull-up on the DAC modules open, as before.</li>
 <li><b>Display orientation</b>If the picture is mirrored, upside down or in inverted colours, change <code>LCD_MADCTL</code> or <code>LCD_INVERT</code> in <code>src/board_config.h</code>. If turning the knob clockwise moves backwards, set <code>ENC_REVERSE</code>.</li>
 <li><b>Grounding and layout</b>Use insulated RCA sockets so that audio grounds return only through the modules, and join the chassis to GND at the DC jack only. Keep data and config cables under about 30 cm and run them away from the audio leads.</li>

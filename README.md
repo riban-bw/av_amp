@@ -5,7 +5,8 @@ and 16 outputs (8 × PCM5102A) on I²S, mix buses with level control everywhere,
 class-compliant USB Audio 2.0 interface with configurable channel counts, and remote
 control over IR, WiFi (web UI), Bluetooth LE and USB serial, plus a front panel with a 2.4-inch
 display and rotary encoder, and a 2 × 30 W speaker amplifier fed in parallel with line out 1/2. One 24 V supply
-powers everything. ADC board 1 is the clock master.
+powers everything. The Pico is the clock master: PIO makes SCKI (12.288 MHz), BCK and LRCK
+from its own crystal, with clk_sys at 153.6 MHz.
 
 The design, assumptions and open questions are in [docs/DESIGN.md](docs/DESIGN.md). Wiring and
 parts are in `docs/hardware/index.html`. A browser emulator of the front panel, running the

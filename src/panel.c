@@ -17,16 +17,12 @@
 #include "hardware/gpio.h"
 #include "hardware/clocks.h"
 #include "hardware/irq.h"
-#include "hardware/pwm.h"
-#include <math.h>
 
 #define LCD_SPI spi1
 
 static int dma_ch = -1;
-static uint bl_slice, bl_chan;
-static float bl_level;            // current backlight level, % (fades toward the target)
-#define BL_WRAP 6000u             // 150 MHz / 6000 = 25 kHz
 static bool started;
+static bool screen_on;
 static absolute_time_t next_frame, next_key;
 
 // ---------------------------------------------------------------------------
@@ -113,27 +109,13 @@ static bool lcd_busy(void) {
 }
 
 // ---------------------------------------------------------------------------
-// Backlight: PWM through Q1, with a perceptual (gamma 2.2) curve
+// Screen on/off. The backlight is always on (GP21 is SCKI now), so the panel's
+// own DISPOFF blanks it: an IPS panel then shows black.
 // ---------------------------------------------------------------------------
-static void bl_init(void) {
-    bl_slice = pwm_gpio_to_slice_num(PIN_LCD_BL);
-    bl_chan = pwm_gpio_to_channel(PIN_LCD_BL);
-    pwm_config c = pwm_get_default_config();
-    pwm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / ((float)BL_WRAP * (float)LCD_BL_PWM_HZ));
-    pwm_config_set_wrap(&c, BL_WRAP - 1u);
-    pwm_config_set_output_polarity(&c, LCD_BL_ACTIVE_LOW && bl_chan == PWM_CHAN_A,
-                                   LCD_BL_ACTIVE_LOW && bl_chan == PWM_CHAN_B);
-    pwm_init(bl_slice, &c, true);
-    pwm_set_chan_level(bl_slice, bl_chan, 0);
-    gpio_set_function(PIN_LCD_BL, GPIO_FUNC_PWM);
-}
-
-static void bl_update(uint8_t target) {
-    float t = (float)target;
-    bl_level += (t - bl_level) * 0.25f;          // about 150 ms fade at 25 fps
-    if (fabsf(t - bl_level) < 0.2f) bl_level = t;
-    float duty = powf(bl_level / 100.0f, 2.2f);
-    pwm_set_chan_level(bl_slice, bl_chan, (uint16_t)(duty * (float)BL_WRAP + 0.5f));
+static void screen_set(bool on) {
+    if (on == screen_on) return;
+    screen_on = on;
+    lcd_cmd(on ? 0x29 : 0x28, NULL, 0);          // DISPON / DISPOFF
 }
 
 // ---------------------------------------------------------------------------
@@ -201,8 +183,8 @@ void panel_init(void) {
     ui_init();
     ui_render(to_ms_since_boot(get_absolute_time()));
     lcd_push_frame();
-    while (lcd_busy()) tight_loop_contents();   // first frame complete: now light it
-    bl_init();
+    while (lcd_busy()) tight_loop_contents();   // first frame complete: now show it
+    screen_set(true);
     next_frame = make_timeout_time_ms(1000 / LCD_FPS_MAX);
     next_key = get_absolute_time();
     started = true;
@@ -229,8 +211,9 @@ void panel_task(void) {
     // Render only between DMA transfers, so the frame never tears mid-draw.
     if (time_reached(next_frame) && !lcd_busy()) {
         next_frame = make_timeout_time_ms(1000 / LCD_FPS_MAX);
+        // DISPON/OFF go between frames (the SPI is idle here).
+        screen_set(ui_backlight(now) > 0);
         ui_render(now);
         lcd_push_frame();
-        bl_update(ui_backlight(now));
     }
 }

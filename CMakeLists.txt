@@ -90,6 +90,12 @@ target_compile_definitions(pico_mixer PRIVATE
     PICO_FLASH_ASSUME_CORE1_SAFE=1
     MIXER_WIRELESS=${MIXER_WIRELESS}
     PICO_STDIO_UART=0
+    # Audio clock master: clk_sys = 3200 fs = 153.6 MHz, so PIO2 makes exact
+    # SCKI (256 fs), BCK (64 fs) and LRCK. 12 MHz x 128 = 1536 MHz VCO, / 5 / 2.
+    SYS_CLK_HZ=153600000
+    PLL_SYS_VCO_FREQ_HZ=1536000000
+    PLL_SYS_POSTDIV1=5
+    PLL_SYS_POSTDIV2=2
 )
 
 target_compile_options(pico_mixer PRIVATE -Wall -Wextra -Wno-unused-parameter)

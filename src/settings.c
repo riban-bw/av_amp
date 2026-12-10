@@ -12,7 +12,7 @@
 #include "hardware/flash.h"
 
 #define SETTINGS_MAGIC    0x584D4950u   // "PIMX"
-#define SETTINGS_VERSION  5u
+#define SETTINGS_VERSION  6u
 #define SAVE_DELAY_MS     3000u
 // Erasing flash blocks interrupts on core 0 for ~50 ms, which would drop USB
 // audio packets (I2S audio on core 1 is unaffected). While USB audio streams,
@@ -56,7 +56,6 @@ void settings_defaults(void) {
     settings.usb_play_ch = USB_DEFAULT_PLAY;
     settings.usb_bytes = USB_DEFAULT_BYTES;
     settings.dac_boards = I2S_LANES;
-    settings.lcd_brightness = 80;
     settings.lcd_dim_min = 5;
 }
 
@@ -76,7 +75,6 @@ bool settings_load(void) {
             settings.usb_bytes = USB_DEFAULT_BYTES;
         }
         if (settings.dac_boards > I2S_LANES) settings.dac_boards = I2S_LANES;
-        if (settings.lcd_brightness < 5 || settings.lcd_brightness > 100) settings.lcd_brightness = 80;
         for (int i = 0; i < (int)N_SRC; i++) mixer.in[i].name[NAME_LEN - 1] = 0;
         for (int i = 0; i < (int)N_BUSES; i++) mixer.bus[i].name[NAME_LEN - 1] = 0;
         for (int i = 0; i < (int)N_DST; i++) mixer.out[i].name[NAME_LEN - 1] = 0;

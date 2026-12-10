@@ -74,3 +74,47 @@ void i2s_build_programs(uint16_t *rx_prog, uint16_t *tx_prog, uint bck) {
     p[15] = pio_encode_jmp_pin(7);
     p[16] = pio_encode_jmp(3);
 }
+
+// SCKI program (set pins = SCKI):
+//  0  set pins, 1 [5]    ; 6 high
+//  1  set pins, 0 [5]    ; 6 low   -> 12
+//  2  set pins, 1 [5]    ; 6 high
+//  3  set pins, 0 [6]    ; 7 low   -> 13, wrap
+//
+// BCK/LRCK program (2 side-set pins: BCK = bit 0, LRCK = bit 1; no opt bit):
+//  0  left:  set x, 31      side 0b00 [7]   ; first left bit: BCK low, LRCK low
+//  1         jmp lmid       side 0b00 [7]
+//  2  lbit:  nop            side 0b00 [7]
+//  3         nop            side 0b00 [7]
+//  4  lmid:  nop            side 0b00 [7]
+//  5         nop            side 0b00       ; 25 low
+//  6         nop            side 0b01 [7]
+//  7         nop            side 0b01 [7]
+//  8         nop            side 0b01 [7]
+//  9         jmp x-- lbit   side 0b01       ; 25 high, 32 bits
+// 10..19     the same with LRCK high (right channel), then wrap to 0
+static uint16_t ss(uint16_t instr, uint side, uint delay) {
+    return (uint16_t)(instr | pio_encode_sideset(2, side) | pio_encode_delay(delay));
+}
+
+void i2s_build_clock_programs(uint16_t *scki, uint16_t *bck) {
+    scki[0] = (uint16_t)(pio_encode_set(pio_pins, 1) | pio_encode_delay(5));
+    scki[1] = (uint16_t)(pio_encode_set(pio_pins, 0) | pio_encode_delay(5));
+    scki[2] = (uint16_t)(pio_encode_set(pio_pins, 1) | pio_encode_delay(5));
+    scki[3] = (uint16_t)(pio_encode_set(pio_pins, 0) | pio_encode_delay(6));
+
+    for (uint h = 0; h < 2; h++) {
+        uint16_t *p = &bck[h * 10];
+        uint base = h * 10, lr = h << 1;
+        p[0] = ss(pio_encode_set(pio_x, 31), lr, 7);
+        p[1] = ss(pio_encode_jmp(base + 4), lr, 7);
+        p[2] = ss(pio_encode_nop(), lr, 7);
+        p[3] = ss(pio_encode_nop(), lr, 7);
+        p[4] = ss(pio_encode_nop(), lr, 7);
+        p[5] = ss(pio_encode_nop(), lr, 0);
+        p[6] = ss(pio_encode_nop(), lr | 1u, 7);
+        p[7] = ss(pio_encode_nop(), lr | 1u, 7);
+        p[8] = ss(pio_encode_nop(), lr | 1u, 7);
+        p[9] = ss(pio_encode_jmp_x_dec(base + 2), lr | 1u, 0);
+    }
+}

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Cycle-level simulation of the 8-line I2S slave PIO programs.
+"""Cycle-level simulation of the audio clock generator and the 8-line I2S PIO programs.
 
-Runs the instruction words the firmware actually builds (via ./pio_dump) against
-synthetic BCK/LRCK/data waveforms:
-  * RP2350 at 150 MHz, BCK 3.072 MHz = 64 fs (48.8 cycles per bit, non-integer)
+Runs the instruction words the firmware actually builds (via ./pio_dump):
+  * the clock generator (PIO2: SCKI and BCK/LRCK machines started together) is
+    run for several frames and its pin waveforms checked: SCKI 256 fs with
+    12/13-cycle periods, exactly 4 SCKI per BCK, BCK 50 cycles, LRCK changing
+    with BCK falling, 64 BCK per frame
+  * the receive/transmit programs then run against that generated BCK/LRCK
+    (RP2350 at 153.6 MHz, BCK 3.072 MHz = 64 fs = exactly 50 cycles per bit)
   * 2-cycle GPIO input synchroniser
   * 8 data lines in parallel, I2S framing (LRCK changes one BCK before the MSB;
     the firmware inverts LRCK so the programs see it high during the left slot)
@@ -21,7 +25,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SYS_HZ = 150e6
+SYS_HZ = 153.6e6
 BCLK_HZ = 3.072e6
 SLOTS, BITS, LANES = 2, 32, 8
 CH = SLOTS * LANES
@@ -44,7 +48,7 @@ class Waveform:
     (data and LRCK change there) and rises at n*T + T/2 (converters sample there).
     frames[f][lane*2 + slot] is a 32-bit sample."""
 
-    def __init__(self, frames, fs_mode, glitch_at_bit=None):
+    def __init__(self, frames, fs_mode, glitch_at_bit=None, phase0=None):
         self.T = SYS_HZ / BCLK_HZ                     # in sys cycles
         self.frames = frames
         self.bits = []                                # per bit-time: 8-bit line pattern
@@ -54,7 +58,7 @@ class Waveform:
                     self.bits.append(sum(((fr[l * 2 + slot] >> b) & 1) << l for l in range(LANES)))
         self.fs_mode = fs_mode
         self.glitch = glitch_at_bit
-        self.phase0 = random.uniform(0, self.T)
+        self.phase0 = random.uniform(0, self.T) if phase0 is None else phase0
 
     def _bit_index(self, t):
         n = (t - self.phase0) / self.T
@@ -165,6 +169,100 @@ class SM:
             raise ValueError(f"opcode {op}")
 
 
+# ---------------------------------------------------------------------------
+# Clock generator
+# ---------------------------------------------------------------------------
+class ClockSM:
+    """Executes set / jmp / nop (mov y,y) with optional side-set and delay."""
+
+    def __init__(self, prog, sideset_bits, pins):
+        self.prog, self.ss, self.pins = prog, sideset_bits, pins   # pins: dict name -> value
+        self.pc, self.x, self.delay = 0, 0, 0
+
+    def step(self):
+        if self.delay:
+            self.delay -= 1
+            return
+        w = self.prog[self.pc]
+        op = w >> 13
+        dl_bits = 5 - self.ss
+        self.delay = (w >> 8) & ((1 << dl_bits) - 1)
+        if self.ss:
+            side = (w >> (13 - self.ss)) & ((1 << self.ss) - 1)
+            self.pins["bck"], self.pins["lrck"] = side & 1, (side >> 1) & 1
+        nxt = (self.pc + 1) % len(self.prog)
+        if op == 0:                                   # JMP
+            cond, addr = (w >> 5) & 7, w & 0x1F
+            if cond == 0:
+                take = True
+            elif cond == 2:
+                take = self.x != 0
+                self.x = (self.x - 1) & 0xFFFFFFFF
+            else:
+                raise ValueError(f"jmp cond {cond}")
+            self.pc = addr if take else nxt
+        elif op == 7:                                 # SET
+            dst, val = (w >> 5) & 7, w & 0x1F
+            if dst == 0:
+                self.pins["scki"] = val & 1
+            elif dst == 1:
+                self.x = val
+            else:
+                raise ValueError(f"set dest {dst}")
+            self.pc = nxt
+        elif op == 5:                                 # MOV (nop = mov y, y)
+            self.pc = nxt
+        else:
+            raise ValueError(f"opcode {op}")
+
+
+def edges(sig, rising=True):
+    return [i for i in range(1, len(sig)) if sig[i] != sig[i - 1] and sig[i] == (1 if rising else 0)]
+
+
+def test_clock(dump):
+    """Returns the cycle of the first LRCK falling edge (start of a left channel)."""
+    pins = {"scki": 0, "bck": 0, "lrck": 0}
+    a = ClockSM(dump["scki"], 0, pins)
+    b = ClockSM(dump["bck"], 2, pins)
+    n = 5 * FRAME_BITS * 50
+    scki, bck, lrck = [], [], []
+    for _ in range(n):                                # both machines enabled in the same cycle
+        a.step()
+        b.step()
+        scki.append(pins["scki"]); bck.append(pins["bck"]); lrck.append(pins["lrck"])
+    check(dump["rate"] == 48000 and dump["sys_hz"] == 153600000, "clock: expected 48 kHz from 153.6 MHz")
+    ns = 1e9 / SYS_HZ
+    # SCKI: 12/13-cycle periods, 6/7-cycle half periods (>= 8 ns, duty 40-60 %).
+    sr, sf = edges(scki), edges(scki, False)
+    periods = [sr[i + 1] - sr[i] for i in range(len(sr) - 1)]
+    check(set(periods) == {12, 13}, f"clock: SCKI periods {sorted(set(periods))}")
+    check(all(periods[i] != periods[i + 1] for i in range(len(periods) - 1)), "clock: SCKI periods do not alternate")
+    avg = (sr[-1] - sr[0]) / (len(sr) - 1)
+    check(abs(SYS_HZ / avg - 256 * 48000) < 1e-6, f"clock: SCKI {SYS_HZ / avg / 1e6:.6f} MHz, want 12.288")
+    highs = [min(f for f in sf if f > r) - r for r in sr[:-1]]
+    duty = [h / p for h, p in zip(highs, periods)]
+    check(min(highs) * ns >= 8 and min(p - h for h, p in zip(highs, periods)) * ns >= 8, "clock: SCKI pulse < 8 ns")
+    check(0.4 <= min(duty) and max(duty) <= 0.6, f"clock: SCKI duty {min(duty):.2f}-{max(duty):.2f}")
+    # BCK: exactly 50 cycles, 25 high; exactly 4 SCKI rising edges per BCK, same phase every bit.
+    br, bf = edges(bck), edges(bck, False)
+    check({br[i + 1] - br[i] for i in range(len(br) - 1)} == {50}, "clock: BCK period not 50 cycles")
+    check({min(f for f in bf if f > r) - r for r in br[:-1]} == {25}, "clock: BCK duty not 50 %")
+    per_bck = {sum(1 for s in sr if br[i] <= s < br[i + 1]) for i in range(len(br) - 1)}
+    phase = {min(s for s in sr if s >= r) - r for r in br[:-1]}
+    check(per_bck == {4}, f"clock: SCKI edges per BCK {per_bck}")
+    check(len(phase) == 1, f"clock: SCKI/BCK phase varies {phase}")
+    # LRCK: changes only together with a BCK falling edge, every 32 bits.
+    lc = [i for i in range(1, n) if lrck[i] != lrck[i - 1]]
+    check(all(c in bf for c in lc), "clock: LRCK changes away from a BCK falling edge")
+    check({lc[i + 1] - lc[i] for i in range(len(lc) - 1)} == {32 * 50}, "clock: LRCK half-frame not 32 bits")
+    lf = [c for c in lc if lrck[c] == 0]
+    print(f"clock generator: SCKI 12.288 MHz (12/13-cycle periods, pulses >= {min(highs) * ns:.0f} ns, "
+          f"duty {min(duty) * 100:.0f}-{max(duty) * 100:.0f} %), 4 SCKI per BCK at a fixed phase, "
+          f"BCK 3.072 MHz 50 %, LRCK 48 kHz on BCK falling edges")
+    return lf[0], bck, lrck
+
+
 def rand_frames(n):
     return [[random.getrandbits(24) << 8 for _ in range(CH)] for _ in range(n)]
 
@@ -195,10 +293,10 @@ def run(sm, frames):
         sm.step(c)
 
 
-def test_rx(dump, fs_mode, glitch=False):
+def test_rx(dump, fs_mode, phase0, glitch=False):
     frames = rand_frames(12)
     glitch_bit = 5 * FRAME_BITS + 77 if glitch else None
-    wave = Waveform(frames, fs_mode, glitch_bit)
+    wave = Waveform(frames, fs_mode, glitch_bit, phase0)
     sm = SM(dump["rx"], dump["loop"], dump["bclk"], dump["fs"], wave)
     # Start the SM at a random point in frame 0 (as when enabled mid-stream).
     start = int(random.uniform(0, FRAME_BITS) * wave.T)
@@ -229,9 +327,9 @@ def test_rx(dump, fs_mode, glitch=False):
     return margin_ns
 
 
-def test_tx(dump, fs_mode):
+def test_tx(dump, fs_mode, phase0):
     frames = rand_frames(10)
-    wave = Waveform([[0] * CH for _ in range(len(frames) + 2)], fs_mode)
+    wave = Waveform([[0] * CH for _ in range(len(frames) + 2)], fs_mode, None, phase0)
     words = [w for fr in frames for w in ref_pack(fr)]
     sm = SM(dump["tx"], dump["loop"], dump["bclk"], dump["fs"], wave, tx_words=words)
     start = int(random.uniform(0, FRAME_BITS) * wave.T)
@@ -282,10 +380,19 @@ def main():
     dump_exe = os.path.join(HERE, "pio_dump")
     dump = json.loads(subprocess.run([dump_exe], capture_output=True, text=True, check=True).stdout)
     assert dump["lanes"] == LANES
+    lrck_fall, bck, lrck = test_clock(dump)
+    # The model waveform with the generator's timing: LRCK falls one bit before
+    # the left MSB (bit 63 of the previous frame), BCK falls at the start of each bit.
+    # (Only its position within a frame matters.)
+    phase0 = (lrck_fall - (FRAME_BITS - 1) * 50) % (FRAME_BITS * 50)
+    ref = Waveform([[0] * CH], "lrck", None, phase0)
+    span = range(lrck_fall, len(bck))
+    check(all(ref.bclk(t) == bck[t] for t in span), "clock: generated BCK differs from the model")
+    check(all(1 - ref.fs(t) == lrck[t] for t in span), "clock: generated LRCK differs from the model")
     for mode in ("lrck",):
-        margins = [test_rx(dump, mode) for _ in range(5)]
-        test_rx(dump, mode, glitch=True)
-        th = [test_tx(dump, mode) for _ in range(5)]
+        margins = [test_rx(dump, mode, phase0) for _ in range(5)]
+        test_rx(dump, mode, phase0, glitch=True)
+        th = [test_tx(dump, mode, phase0) for _ in range(5)]
         print(f"I2S 64fs, 8 lines: rx exact x5 (min sample margin {min(margins):.1f} ns), "
               f"rx recovers after lost BCK edge, tx exact x5 "
               f"(min set-up {min(t[0] for t in th):.1f} ns, hold {min(t[1] for t in th):.1f} ns)")

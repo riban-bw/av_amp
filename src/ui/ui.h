@@ -29,7 +29,7 @@ typedef struct {
 void ui_init(void);
 void ui_event(ui_ev_t ev, int value, uint32_t now_ms);
 void ui_render(uint32_t now_ms);   // draw the current screen into gfx_fb
-uint8_t ui_backlight(uint32_t now_ms);   // wanted backlight level, 0..100 %
+uint8_t ui_backlight(uint32_t now_ms);   // 100 = screen on, 0 = off (idle timeout)
 
 // Supplied by the platform.
 void ui_host_status(ui_status_t *st);

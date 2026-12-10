@@ -162,7 +162,7 @@ enum {   // row ids
     P_GAIN, P_MUTE, P_PAN, P_LINK, P_SEND0, P_SEND1, P_SEND2, P_SEND3, P_SRC, P_LIMIT,
     P_CTR, P_CTR_FOCUS, P_CTR_REMOVE, P_CTR_BASS,
     M_INPUTS, M_BUSES, M_OUTPUTS, M_REC, M_ROUTE, M_USB, M_HW, M_NET, M_DISP, M_SAVE,
-    D_BRIGHT, D_DIM,
+    D_DIM,
     U_REC, U_PLAY, U_BITS, U_APPLY,
     H_CLOCK, H_ADCS, H_DACS, H_SCAN,
     N_STATE, N_SSID, N_IP, N_BLE, N_WIFI,
@@ -299,14 +299,13 @@ static void build_rows(void) {
             snprintf(r->value, sizeof r->value, "%s", st.wifi);
         }
         r = add(R_LINK, M_DISP, "Display");
-        snprintf(r->value, sizeof r->value, "%u %%", settings.lcd_brightness);
+        if (settings.lcd_dim_min == 0) snprintf(r->value, sizeof r->value, "always on");
+        else snprintf(r->value, sizeof r->value, "off after %u min", settings.lcd_dim_min);
         add(R_ACTION, M_SAVE, "Save settings now");
         break;
     }
     case S_DISP: {
-        row_t *r = add(R_VALUE, D_BRIGHT, "Brightness");
-        snprintf(r->value, sizeof r->value, "%u %%", settings.lcd_brightness);
-        r = add(R_VALUE, D_DIM, "Dim when idle");
+        row_t *r = add(R_VALUE, D_DIM, "Screen off when idle");
         if (settings.lcd_dim_min == 0) snprintf(r->value, sizeof r->value, "never");
         else if (settings.lcd_dim_min < 60) snprintf(r->value, sizeof r->value, "after %u min", settings.lcd_dim_min);
         else snprintf(r->value, sizeof r->value, "after %u h", settings.lcd_dim_min / 60u);
@@ -433,15 +432,12 @@ static void adjust(int id, int v) {
         if (id == U_BITS) usb_bits = usb_bits == 24 ? 16 : 24;
         break;
     case S_DISP:
-        if (id == D_BRIGHT) {
-            int b = settings.lcd_brightness + v * 5;
-            cmd("display brightness %d", b < 5 ? 5 : (b > 100 ? 100 : b));
-        } else if (id == D_DIM) {
+        if (id == D_DIM) {
             static const uint8_t steps[] = { 0, 1, 2, 5, 10, 30, 60 };
             int k = 0, n = (int)(sizeof steps / sizeof steps[0]);
             for (int i = 0; i < n; i++) if (steps[i] <= settings.lcd_dim_min) k = i;
             k += v;
-            cmd("display dim %d", steps[k < 0 ? 0 : (k >= n ? n - 1 : k)]);
+            cmd("display off %d", steps[k < 0 ? 0 : (k >= n ? n - 1 : k)]);
         }
         break;
     case S_HW:
@@ -527,9 +523,7 @@ static bool dimmed(uint32_t t) {
 }
 
 uint8_t ui_backlight(uint32_t t) {
-    uint8_t b = settings.lcd_brightness;
-    if (dimmed(t) && b > LCD_BL_DIM_PCT) b = LCD_BL_DIM_PCT;
-    return b;
+    return dimmed(t) ? 0u : 100u;    // screen off after the idle time
 }
 
 void ui_event(ui_ev_t ev, int v, uint32_t t) {

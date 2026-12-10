@@ -105,8 +105,8 @@
           <kbd>Enter</kbd> or <kbd>Space</kbd> to press, <kbd>Esc</kbd> or <kbd>Backspace</kbd> for K0. Hold
           <kbd>Shift</kbd> to turn fast.</div>
         <div><b>Screens</b>Home turns the main level; K0 mutes it. Press for the menu: inputs, buses, outputs, USB record
-          channels, routing grid, USB format, hardware, network and display. The backlight dims when idle
-          (try <code>display dim 1</code>); the first touch only wakes it.</div>
+          channels, routing grid, USB format, hardware, network and display. The screen goes off when idle
+          (try <code>display off 1</code>); the first touch only wakes it.</div>
       </div>
 
     <aside>
@@ -198,7 +198,7 @@ function frame() {
   }
   ctx.putImageData(img, 0, 0);
   const bl = ex.emu_backlight(now());
-  if (bl !== lastBl) { lastBl = bl; cv.style.filter = `brightness(${(0.1 + 0.9 * bl / 100).toFixed(3)})`; }
+  if (bl !== lastBl) { lastBl = bl; cv.style.filter = bl ? 'none' : 'brightness(0.03)'; }
   checkLong();
   requestAnimationFrame(frame);
 }

@@ -239,10 +239,10 @@ size_t control_state_json(char *buf, size_t cap) {
         s.len--;
         sb_printf(&s, ",\"usbcfg\":{\"rec\":%u,\"play\":%u,\"bits\":%u,\"rec_max\":%u,\"play_max\":%u},"
                       "\"hw\":{\"adcs\":%u,\"adc_scan\":%s,\"dacs\":%u},"
-                      "\"display\":{\"brightness\":%u,\"dim\":%u},\"wireless\":%s}",
+                      "\"display\":{\"off\":%u},\"wireless\":%s}",
                   settings.usb_rec_ch, settings.usb_play_ch, settings.usb_bytes * 8u, USB_REC_MAX, USB_PLAY_MAX,
                   hw_adc_mask(), b2s(hw_adc_scan_valid()), settings.dac_boards,
-                  settings.lcd_brightness, settings.lcd_dim_min, b2s(net_present()));
+                  settings.lcd_dim_min, b2s(net_present()));
     }
     return s.len;
 }
@@ -559,23 +559,23 @@ static bool cmd_usbcfg(args_t *a, sb_t *s) {
     return true;
 }
 
-// Front-panel display: backlight level and idle dimming.
+// Front-panel display: screen off after an idle time. (No brightness control:
+// the backlight is always on, its GPIO is the PCM1808 SCKI.)
 static bool cmd_display(args_t *a, sb_t *s) {
     for (int i = 1; i + 1 < a->n; i += 2) {
         int v = atoi(a->tok[i + 1]);
-        if (strcmp(a->tok[i], "brightness") == 0) {
-            if (v < 5 || v > 100) return err(s, "brightness 5-100");
-            settings.lcd_brightness = (uint8_t)v;
-        } else if (strcmp(a->tok[i], "dim") == 0) {
-            if (v < 0 || v > 240) return err(s, "dim <minutes, 0 = never>");
+        if (strcmp(a->tok[i], "off") == 0 || strcmp(a->tok[i], "dim") == 0) {
+            if (v < 0 || v > 240) return err(s, "off <minutes, 0 = never>");
             settings.lcd_dim_min = (uint8_t)v;
+        } else if (strcmp(a->tok[i], "brightness") == 0) {
+            return err(s, "no brightness control (backlight always on)");
         } else {
-            return err(s, "display [brightness <5-100>] [dim <minutes>]");
+            return err(s, "display [off <idle minutes>]");
         }
         settings_mark_dirty();
     }
-    if (a->n == 2) return err(s, "display [brightness <5-100>] [dim <minutes>]");
-    sb_printf(s, "ok brightness=%u dim=%u", settings.lcd_brightness, settings.lcd_dim_min);
+    if (a->n == 2) return err(s, "display [off <idle minutes>]");
+    sb_printf(s, "ok off=%u", settings.lcd_dim_min);
     return true;
 }
 
@@ -630,7 +630,7 @@ static const char help_text[] =
     "  status | state | meters | help\n"
     "  hw [scan|dacs <0-8>]                          (converter boards)\n"
     "  usbcfg [<rec ch> <play ch> [16|24]]           (USB format; re-enumerates)\n"
-    "  display [brightness <5-100>] [dim <minutes>]  (front panel; dim 0 = never)\n"
+    "  display [off <minutes>]                       (front panel: screen off when idle; 0 = never)\n"
     "  in <n> [gain <dB>|up|down] [mute on|off|toggle] [pan <-100..100>]\n"
     "         [send <bus> <dB>|on|off] [link on|off] [name <text>]   (n 1-26; 17+ = USB play)\n"
     "  bus <main|aux1|aux2|aux3> [gain|mute|name ...]\n"

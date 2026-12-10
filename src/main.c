@@ -27,9 +27,13 @@
 #include "panel.h"
 
 static void gpio_safe_states(void) {
-    gpio_init(PIN_LCD_BL);
-    gpio_set_dir(PIN_LCD_BL, GPIO_OUT);
-    gpio_put(PIN_LCD_BL, LCD_BL_ACTIVE_LOW ? 1 : 0);   // backlight off until the first frame
+    // Audio clock outputs low until PIO2 takes them (the buffers' inputs must not float).
+    const uint pins[3] = { PIN_SCKI, PIN_BCK, PIN_LRCK };
+    for (int i = 0; i < 3; i++) {
+        gpio_init(pins[i]);
+        gpio_set_dir(pins[i], GPIO_OUT);
+        gpio_put(pins[i], 0);
+    }
 }
 
 int main(void) {
@@ -48,10 +52,11 @@ int main(void) {
 
     printf("\n%s: audio engine started %lu us after boot, settings %s\n", DEVICE_NAME,
            (unsigned long)audio_up_us, loaded ? "loaded" : "defaults");
-    // The rings hold 5.3 ms of audio; wait for one full pass, then look for ADCs.
-    sleep_ms(10);
-    hw_detect_adcs();
-    mixer_apply();
+    // The PCM1808s start when SCKI starts and need 1024 SCKI + 8960/fs (~190 ms)
+    // before their data is valid, so the ADC board scan runs from the main loop
+    // once that has passed. Until then every ADC input is assumed fitted.
+    absolute_time_t adc_scan_at = make_timeout_time_ms(ADC_STARTUP_MS);
+    bool adc_scanned = false;
 
 #if MIXER_WIRELESS
     // Wireless chip start-up takes ~1 s; audio is already running.
@@ -85,6 +90,11 @@ int main(void) {
             net_task();
         }
 #endif
+        if (!adc_scanned && time_reached(adc_scan_at)) {
+            adc_scanned = true;
+            hw_detect_adcs();
+            mixer_apply();
+        }
         ir_task();
         console_task();
         control_task();

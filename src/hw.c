@@ -15,7 +15,7 @@ bool hw_adc_scan_valid(void) { return scan_valid; }
 
 void hw_detect_adcs(void) {
     if (!i2s_clock_present()) {
-        printf("hw: no LRCK from the master ADC; cannot detect ADC boards\n");
+        printf("hw: no LRCK (clock generator not running); cannot detect ADC boards\n");
         scan_valid = false;
         adc_mask = 0xFF;
         hw_refresh_presence();

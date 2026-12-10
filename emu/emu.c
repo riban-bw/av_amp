@@ -251,7 +251,6 @@ void settings_defaults(void) {
     settings.usb_play_ch = USB_DEFAULT_PLAY;
     settings.usb_bytes = USB_DEFAULT_BYTES;
     settings.dac_boards = 4;
-    settings.lcd_brightness = 80;
     settings.lcd_dim_min = 5;
 }
 void settings_mark_dirty(void) {}
