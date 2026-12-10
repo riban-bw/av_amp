@@ -1,34 +1,23 @@
-# Pico Mixer
+# riban AV Amp
 
-Instant-on mixer firmware for the Raspberry Pi Pico 2 W with a 5.1 output. Four stereo line
-inputs (4 × PCM1808), USB playback (input 5) and S/PDIF (input 6, optical or coax through a
-DIR9001 receiver) are mixed to the front pair of six outputs (3 × PCM5102A: front, centre/LFE,
-surround). A Dolby Digital (AC-3) stream on S/PDIF, from a TV over ARC for example, is decoded
-on the Pico and plays on all six. Each input has gain and mute; the output has a master level,
-mute and limit, and each of the six outputs a trim. There are no buses, routing, pan, balance
-or effects.
+An audio-video amplifier with mixer for the line inputs. 5.1 output is supported for Dolby Digital (AC-3).
+Each output feeds a 30W amplifier. Four stereo analogue inputs are converted to 24-bit 48kHz digital audio and summed to a single stereo mix. A class-compliant USB audio interface (44.1 or 48kHz) provides another audio input and output which mirrors the main stereo output mix. There is a S/PDIF (optical and coax) input that may decode a PCM or Dolby Digital (AC-3) signal to the 5.1 outputs. A HDMI socket allows connection to a TV that provides CEC control (volume and mute) and ARC (Audio Return Channel) which is on a flying cable terminated in a RCA plug that may be plugged to the S/PDIF input.
 
-It is also a class-compliant USB Audio 2.0 interface at 44.1 or 48 kHz: stereo playback in,
-the mix (folded to stereo) out. It can
-be controlled from a front panel (2.4-inch display with a dimmable backlight and a rotary
-encoder), an IR remote, the TV's remote over HDMI CEC (volume and mute), WiFi (web UI),
-Bluetooth LE and a USB serial console. A 2 × 30 W speaker amplifier is fed in parallel with
-the front line output, and one 24 V supply powers everything. It is always on: there is no standby.
+Each input has gain and mute. The output has a master level, mute and limit, and each of the six outputs has a trim.
 
-Clocks: the Pico makes SCKI (12.288 MHz), BCK and LRCK at 48 kHz from its own crystal, with
-clk_sys at 153.6 MHz. While the DIR9001 is locked to an S/PDIF signal, a multiplexer hands
-every converter the receiver's clocks instead, so the S/PDIF audio mixes in step without
-sample-rate conversion. USB audio is resampled (147:160) when the computer's rate (44.1 or
-48 kHz) differs from the clocks', and pauses only at other rates. The HDMI port's ARC
-signal comes out on an RCA socket, to be patched into the receiver's coax input.
+It may be controlled from a front panel (2.4-inch display with a dimmable backlight, rotary
+encoder and button), an IR remote, the TV's remote over HDMI CEC and a USB serial console. If the Pico 2 W is used, WiFi (web UI) and Bluetooth LE may also be used.
 
-The design, assumptions and open questions are in [docs/DESIGN.md](docs/DESIGN.md). Wiring and
-parts are in `docs/hardware/index.html`. A browser emulator of the front panel, running the
-firmware's own menu code, is `docs/emulator/index.html`.
+A 24V d.c. PSU powers everything.
+
+## Clocks
+The Pico makes SCKI (12.288 MHz), BCK and LRCK at 48 kHz from its own crystal, with clk_sys at 153.6 MHz. While the DIR9001 is locked to an S/PDIF signal, a multiplexer hands every converter the receiver's clocks instead, so the S/PDIF audio mixes in step without sample-rate conversion. USB audio is resampled when the computer's rate (44.1 or 48 kHz) differs from the clocks', and pauses only at other rates.
+
+The design, assumptions and open questions are in [docs/DESIGN.md](docs/DESIGN.md). Wiring and parts are in `docs/hardware/index.html`. A browser emulator of the front panel, running the firmware's own menu code, is `docs/emulator/index.html`.
 
 ## Build
 
-Needs the Pico SDK 2.2 toolchain (as installed by the VS Code Pico extension in `~/.pico-sdk`).
+Needs the Pico SDK 2.2 toolchain (e.g. as installed by the VS Code Pico extension in `~/.pico-sdk`).
 
 ```sh
 export PATH=$HOME/.pico-sdk/toolchain/14_2_Rel1/bin:$PATH
@@ -38,7 +27,7 @@ cmake -S . -B build -G Ninja -Dpicotool_DIR=$HOME/.pico-sdk/picotool/2.2.0-a4/pi
 ninja -C build            # -> build/pico_mixer.uf2
 ```
 
-For a plain **Raspberry Pi Pico 2** (no WiFi or Bluetooth), build into a second directory:
+For a plain **Raspberry Pi Pico 2** (no WiFi or Bluetooth), build into a separate directory:
 
 ```sh
 cmake -S . -B build-pico2 -G Ninja -DPICO_BOARD=pico2 \
@@ -46,11 +35,10 @@ cmake -S . -B build-pico2 -G Ninja -DPICO_BOARD=pico2 \
 ninja -C build-pico2      # -> build-pico2/pico_mixer.uf2
 ```
 
-The plain Pico 2 has the same pinout and fits the same socket. It keeps everything except the
-web page, the HTTP API and Bluetooth. Its LED (GP25) is solid while the audio clock runs and
-blinks fast if it is missing.
+The plain Pico 2 has the same pinout and fits the same socket. It keeps everything except the web page, the HTTP API and Bluetooth. Its LED (GP25) is solid while the audio clock runs and blinks fast if it is missing.
 
-Flash: hold BOOTSEL, plug in USB, copy `pico_mixer.uf2` from the build directory to the RP2350 drive.
+## Flash
+Hold BOOTSEL, plug in USB, copy `pico_mixer.uf2` from the build directory to the RP2350 drive.
 
 ## Host tests
 
@@ -63,13 +51,17 @@ python3 tools/make_emulator.py     # rebuild the front-panel emulator (needs cla
 python3 tools/make_hardware_doc.py # rebuild the wiring diagrams and BOM
 ```
 
-## First use
+## Usage
 
-* Front panel: turn to set the master level, press for the menu, KO (or a long press) to go back.
-* Serial console: USB (CDC, "Pico Mixer Console"). Type `help`.
-* WiFi: `wifi <ssid> <password>`, then browse to `http://pico-mixer.local/`.
-* BLE: connect to "Pico Mixer" and write commands to characteristic `9f3c0002-…`.
-* Hardware: strap the converters as in DESIGN.md §2.4. `hw` shows the clock and the detected ADC boards.
+* Front panel by default shows the main volume, input and output meters and status.
+* Rotate encoder knob to set the main output level.
+* Press encoder knob to enter a menu and rotate to navigate menu or change value.
+* Press the BACK button (or long press the encoder knob) to go back.
+* Auto returns to front page after 30s of inactivity.
+
+### Serial console
+* USB (CDC, "Pico Mixer Console"). Type `help`.
+* Hardware: Strap the converters as in DESIGN.md §2.4. `hw` shows the clock and the detected ADC boards.
 * Levels: `in 2 gain -6`, `in usb mute on`, `in spdif gain -3`, `master -12`, `out limit -3`.
 * Speakers: `out trim c 2`, `out trim lfe -4`, `out trim sl -1.5` (−20…+10 dB per output).
 * Dolby Digital: `ac3` shows the stream (mode such as 3/2.1, bit rate, errors, decoder load);
@@ -85,3 +77,6 @@ python3 tools/make_hardware_doc.py # rebuild the wiring diagrams and BOM
   keys then set the master level. To hear the TV, patch the ARC OUT socket into the DIR9001's
   coax input. `hdmi` shows the connection; `hdmi pa 2.0.0.0` sets the physical address if the
   TV's EDID can't be read.
+### Pico 2 W version only
+* WiFi: `wifi <ssid> <password>`, then browse to `http://pico-mixer.local/`.
+* BLE: connect to "Pico Mixer" and write commands to characteristic `9f3c0002-…`.
