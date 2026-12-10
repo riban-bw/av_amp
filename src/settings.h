@@ -15,6 +15,9 @@ typedef struct {
     uint8_t usb_bytes;          // bytes per USB sample: 2 (16-bit) or 3 (24-bit)
     uint8_t lcd_brightness;     // front-panel backlight, 5..100 %
     uint8_t lcd_dim_min;        // dim after this many idle minutes (0 = never)
+    uint8_t lcd_blank_min;      // blank after this many minutes without a touch (0 = never)
+    uint8_t lcd_silent_min;     // blank after this many minutes without a touch or audio (0 = never)
+    bool lcd_meters;            // show level meters on the display
     bool cec_enabled;           // HDMI CEC on
     bool cec_arc;               // start the TV's Audio Return Channel
     uint16_t cec_pa;            // HDMI physical address; 0 = read it from the TV's EDID

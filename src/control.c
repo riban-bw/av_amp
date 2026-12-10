@@ -184,7 +184,9 @@ static void json_output(sb_t *s) {
     sb_printf(s, "{\"gain\":%.1f,\"mute\":%s,\"limit\":%.1f,\"trim\":[", (double)o->gain_db, b2s(o->mute),
               (double)o->limit_db);
     for (int c = 0; c < (int)N_OUT; c++) sb_printf(s, "%s%.1f", c ? "," : "", (double)o->trim_db[c]);
-    sb_printf(s, "]}");
+    sb_printf(s, "],\"delay\":[");
+    for (int c = 0; c < (int)N_OUT; c++) sb_printf(s, "%s%.1f", c ? "," : "", (double)o->delay_ms[c]);
+    sb_printf(s, "],\"lipsync\":%.0f}", (double)mixer.lipsync_ms);
 }
 
 // Dolby Digital channel mode, e.g. "3/2.1".
@@ -242,6 +244,15 @@ static unsigned ac3_cpu_percent(void) {
     return (unsigned)((uint64_t)engine_ac3.max_cycles * 100u / cycles_per_frame);
 }
 
+void control_health(control_health_t *h) {
+    h->cpu = cpu_percent();
+    h->ac3_cpu = ac3_cpu_percent();
+    h->ac3_errors = engine_ac3.errors;
+    h->dropouts = engine_stats.late_blocks + engine_stats.usb_play_underruns + engine_stats.usb_rec_overruns +
+                  engine_ac3.underruns;
+    h->clipped = engine_stats.clipped;
+}
+
 size_t control_state_json(char *buf, size_t cap) {
     sb_t s = { buf, cap, 0 };
     buf[0] = 0;
@@ -275,11 +286,12 @@ size_t control_state_json(char *buf, size_t cap) {
               b2s(settings.cec_enabled), b2s(settings.cec_arc), b2s(h.tv), pa, b2s(settings.cec_pa == 0),
               b2s(h.pa_from_edid), h.la, b2s(h.arc), b2s(h.arc_refused), b2s(h.sam));
     sb_printf(&s, "\"usbcfg\":{\"rec\":%u,\"play\":%u,\"bits\":%u},"
-                  "\"hw\":{\"adcs\":%u,\"adc_scan\":%s,\"clock\":%s},"
-                  "\"display\":{\"brightness\":%u,\"dim\":%u},\"wireless\":%s}",
+                  "\"hw\":{\"adcs\":%u,\"clock\":%s},"
+                  "\"display\":{\"brightness\":%u,\"dim\":%u,\"blank\":%u,\"silent\":%u,\"meters\":%s},\"wireless\":%s}",
               settings.usb_rec_ch, settings.usb_play_ch, settings.usb_bytes * 8u,
-              hw_adc_mask(), b2s(hw_adc_scan_valid()), b2s(i2s_clock_present()),
-              settings.lcd_brightness, settings.lcd_dim_min, b2s(net_present()));
+              (unsigned)N_ADC, b2s(i2s_clock_present()),
+              settings.lcd_brightness, settings.lcd_dim_min, settings.lcd_blank_min,
+              settings.lcd_silent_min, b2s(settings.lcd_meters), b2s(net_present()));
     return s.len;
 }
 
@@ -302,13 +314,19 @@ static bool err(sb_t *s, const char *msg) {
     return false;
 }
 
-// in <1-6|usb|spdif> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]
+// in <n|tv|spdif|usb> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]
 static bool cmd_in(args_t *a, sb_t *s) {
     int i = a->n >= 2 ? mixer_input_parse(a->tok[1]) : -1;
-    if (i < 0) return err(s, "usage: in <1-6|usb|spdif> ...");
+    if (i < 0) return err(s, "usage: in <n|tv|usb> ...  (1 = TV (S/PDIF), then the lines, USB last)");
     if (a->n == 2) { json_input(s, i); return true; }
     mix_input_t *in = &mixer.in[i];
     const char *what = a->tok[2];
+    if (a->n == 3 && strcmp(what, "name") == 0) {   // no text: back to the factory name
+        mixer_default_name(i, in->name, NAME_LEN);
+        changed();
+        sb_printf(s, "ok");
+        return true;
+    }
     if (a->n < 4) return err(s, "missing value");
     const char *v = a->tok[3];
 
@@ -320,6 +338,7 @@ static bool cmd_in(args_t *a, sb_t *s) {
         sb_printf(s, "ok %s", in->mute ? "on" : "off");
     } else if (strcmp(what, "name") == 0) {
         set_name(in->name, a->rest[3]);
+        if (!in->name[0]) mixer_default_name(i, in->name, NAME_LEN);   // empty: back to the factory name
         sb_printf(s, "ok");
     } else {
         return err(s, "gain|mute|name");
@@ -381,6 +400,43 @@ static bool cmd_out(args_t *a, sb_t *s) {
     return out_set(a->tok[1], a->tok[2], s);
 }
 
+// Value for a delay: a number, or up/down by `step` from `cur`; clamped to 0..max.
+static bool delay_value(const char *t, float cur, float step, float max, float *v) {
+    if (strcmp(t, "up") == 0) *v = cur + step;
+    else if (strcmp(t, "down") == 0) *v = cur - step;
+    else {
+        char *end;
+        *v = strtof(t, &end);
+        if (*end || isnan(*v)) return false;
+    }
+    *v = mixer_clamp(*v, 0.0f, max);
+    *v = (float)(int)(*v / step + 0.5f) * step;   // to the step
+    return true;
+}
+
+// delay | delay lipsync <0..250>|up|down | delay <fl|fr|c|lfe|sl|sr|all> <0..20>|up|down
+static bool cmd_delay(args_t *a, sb_t *s) {
+    static const char usage[] = "delay [lipsync <0..250 ms>|up|down] [<fl|fr|c|lfe|sl|sr|all> <0..20 ms>|up|down]";
+    if (a->n == 2 || a->n > 3) return err(s, usage);
+    if (a->n == 3) {
+        float v;
+        if (strcmp(a->tok[1], "lipsync") == 0) {
+            if (!delay_value(a->tok[2], mixer.lipsync_ms, 10.0f, (float)LIPSYNC_MAX_MS, &v)) return err(s, usage);
+            mixer.lipsync_ms = v;
+        } else {
+            bool all = strcmp(a->tok[1], "all") == 0;
+            int c = all ? 0 : mixer_output_parse(a->tok[1]);
+            if (c < 0 || !delay_value(a->tok[2], mixer.out.delay_ms[c], 0.1f, (float)OUT_DELAY_MAX_MS, &v))
+                return err(s, usage);
+            for (int k = all ? 0 : c; k <= (all ? (int)N_OUT - 1 : c); k++) mixer.out.delay_ms[k] = v;
+        }
+        changed();
+    }
+    sb_printf(s, "ok lipsync=%.0f", (double)mixer.lipsync_ms);
+    for (int c = 0; c < (int)N_OUT; c++) sb_printf(s, " %s=%.1f", mixer_out_names[c], (double)mixer.out.delay_ms[c]);
+    return true;
+}
+
 // ac3 [drc on|off]: the Dolby Digital decoder.
 static bool cmd_ac3(args_t *a, sb_t *s) {
     if (a->n >= 2) {
@@ -416,7 +472,7 @@ static bool cmd_select(args_t *a, sb_t *s) {
         else if (strcmp(v, "master") == 0) selected = -1;
         else {
             int i = mixer_input_parse(v);
-            if (i < 0) return err(s, "select <1-6|usb|spdif>|next|prev|master");
+            if (i < 0) return err(s, "select <n|spdif|usb>|next|prev|master");
             selected = i;
         }
     }
@@ -496,11 +552,9 @@ static void cmd_status(sb_t *s) {
     const usb_audio_status_t *u = usb_audio_status();
     char ip[20];
     net_ip_str(ip, sizeof ip);
-    int nin = 0;
-    for (int i = 0; i < (int)N_ADC; i++) nin += mixer_in_present[i];
-    sb_printf(s, "ok fs=%lu in=%d/%u clock=%s blocks=%lu late=%lu realign=%lu cpu=%u%% ac3cpu=%u%% clip=%lu "
+    sb_printf(s, "ok fs=%lu adcs=%u clock=%s blocks=%lu late=%lu realign=%lu cpu=%u%% ac3cpu=%u%% clip=%lu "
                  "usb=%s%s%s@%lu%s fb=%lu fill=%lu urun=%lu orun=%lu wifi=%s ip=%s ble=%s",
-              (unsigned long)current_fs(), nin, N_ADC, i2s_clock_present() ? "ok" : "MISSING",
+              (unsigned long)current_fs(), (unsigned)N_ADC, i2s_clock_present() ? "ok" : "MISSING",
               (unsigned long)engine_stats.blocks, (unsigned long)engine_stats.late_blocks,
               (unsigned long)engine_stats.tx_realigns, cpu_percent(), ac3_cpu_percent(),
               (unsigned long)engine_stats.clipped,
@@ -518,19 +572,8 @@ static void cmd_status(sb_t *s) {
 }
 
 static bool cmd_hw(args_t *a, sb_t *s) {
-    if (a->n >= 2 && strcmp(a->tok[1], "scan") == 0) {
-        hw_detect_adcs();
-        changed();
-    } else if (a->n >= 2) {
-        return err(s, "hw [scan]");
-    }
-    sb_printf(s, "ok clock=%s adcs=", i2s_clock_present() ? "ok" : "MISSING");
-    uint8_t m = hw_adc_mask();
-    bool any = false;
-    for (unsigned n = 0; n < N_ADC; n++)
-        if (m & (1u << n)) { sb_printf(s, "%s%u", any ? "," : "", n + 1); any = true; }
-    if (!any) sb_printf(s, "none");
-    sb_printf(s, "%s", hw_adc_scan_valid() ? "" : " (not scanned)");
+    if (a->n >= 2) return err(s, "hw (the ADC count is a build setting: cmake -DAMP_ADCS=n)");
+    sb_printf(s, "ok clock=%s adcs=%u", i2s_clock_present() ? "ok" : "MISSING", (unsigned)N_ADC);
     return true;
 }
 
@@ -553,23 +596,31 @@ static bool cmd_usbcfg(args_t *a, sb_t *s) {
     return true;
 }
 
-// Front-panel display: backlight level and idle dimming.
+// Front-panel display: backlight level, idle dimming, blanking and meters.
 static bool cmd_display(args_t *a, sb_t *s) {
+    static const char usage[] =
+        "display [brightness <5-100>] [dim <min>|off] [blank <min>|off] [silent <min>|off] [meters on|off]";
+    if (a->n == 2) return err(s, usage);
     for (int i = 1; i + 1 < a->n; i += 2) {
-        int v = atoi(a->tok[i + 1]);
-        if (strcmp(a->tok[i], "brightness") == 0) {
+        const char *k = a->tok[i], *t = a->tok[i + 1];
+        int v = strcmp(t, "off") == 0 || strcmp(t, "never") == 0 ? 0 : atoi(t);
+        if (strcmp(k, "brightness") == 0) {
             if (v < 5 || v > 100) return err(s, "brightness 5-100");
             settings.lcd_brightness = (uint8_t)v;
-        } else if (strcmp(a->tok[i], "dim") == 0) {
-            if (v < 0 || v > 240) return err(s, "dim <minutes, 0 = never>");
-            settings.lcd_dim_min = (uint8_t)v;
+        } else if (strcmp(k, "dim") == 0 || strcmp(k, "blank") == 0 || strcmp(k, "silent") == 0) {
+            if (v < 0 || v > 240) return err(s, "minutes 1-240, or off");
+            uint8_t *dst = k[0] == 'd' ? &settings.lcd_dim_min
+                                       : (k[0] == 'b' ? &settings.lcd_blank_min : &settings.lcd_silent_min);
+            *dst = (uint8_t)v;
+        } else if (strcmp(k, "meters") == 0) {
+            if (!parse_onoff(t, settings.lcd_meters, &settings.lcd_meters)) return err(s, "meters on|off");
         } else {
-            return err(s, "display [brightness <5-100>] [dim <minutes>]");
+            return err(s, usage);
         }
         settings_mark_dirty();
     }
-    if (a->n == 2) return err(s, "display [brightness <5-100>] [dim <minutes>]");
-    sb_printf(s, "ok brightness=%u dim=%u", settings.lcd_brightness, settings.lcd_dim_min);
+    sb_printf(s, "ok brightness=%u dim=%u blank=%u silent=%u meters=%s", settings.lcd_brightness,
+              settings.lcd_dim_min, settings.lcd_blank_min, settings.lcd_silent_min, settings.lcd_meters ? "on" : "off");
     return true;
 }
 
@@ -626,17 +677,20 @@ static bool cmd_hdmi(args_t *a, sb_t *s) {
 static const char help_text[] =
     "commands (inputs are stereo; the output is 5.1):\n"
     "  status | state | meters | help\n"
-    "  in <1-6|usb|spdif> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]   (5 usb, 6 spdif)\n"
+    "  in <n|tv|usb> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]   (1 = TV (S/PDIF), then lines, USB last; empty name = default)\n"
     "  master <dB>|up|down|mute|unmute|toggle\n"
     "  out [gain <dB>] [mute on|off|toggle] [limit <-40..0>|off]   (all six outputs)\n"
     "  out trim <fl|fr|c|lfe|sl|sr|all> <-20..10>|up|down          (speaker levels)\n"
-    "  select <1-6|usb|spdif>|next|prev|master                     (IR selection)\n"
+    "  delay [lipsync <0..250>|up|down]                            (Dolby Digital delay, ms, for the picture)\n"
+    "  delay <fl|fr|c|lfe|sl|sr|all> <0..20>|up|down               (speaker distance, ms)\n"
+    "  select <n|spdif|usb>|next|prev|master                       (IR selection)\n"
     "  spdif                                                       (S/PDIF receiver, clock master)\n"
     "  ac3 [drc on|off]                                            (Dolby Digital decoder)\n"
     "  hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]            (TV control)\n"
-    "  hw [scan]                                                    (ADC boards, clock)\n"
+    "  hw                                                           (clock, ADC count)\n"
     "  usbcfg [<rec 0|2> <play 0|2> [16|24]]                       (USB audio; re-enumerates)\n"
-    "  display [brightness <5-100>] [dim <minutes>]                (front panel; dim 0 = never)\n"
+    "  display [brightness <5-100>] [dim <min>|off] [blank <min>|off] [silent <min>|off] [meters on|off]\n"
+    "                                    (front panel: dim/blank after no touch; silent: no touch and no audio)\n"
     "  wifi <ssid> [password] | wifi on|off|status\n"
     "  ir list | ir learn <action> | ir clear | ir defaults\n"
     "  save | defaults | reboot";
@@ -670,6 +724,7 @@ void control_exec(const char *line, char *reply, size_t cap) {
     else if (strcmp(c, "in") == 0) cmd_in(&a, &s);
     else if (strcmp(c, "master") == 0) cmd_master(&a, &s);
     else if (strcmp(c, "out") == 0) cmd_out(&a, &s);
+    else if (strcmp(c, "delay") == 0) cmd_delay(&a, &s);
     else if (strcmp(c, "select") == 0) cmd_select(&a, &s);
     else if (strcmp(c, "wifi") == 0) cmd_wifi(&a, &s);
     else if (strcmp(c, "ir") == 0) cmd_ir(&a, &s);

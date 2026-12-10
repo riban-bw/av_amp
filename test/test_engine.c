@@ -122,7 +122,7 @@ static void test_unity_passthrough(void) {
     reset_params();
     fill_rx_random(0, 0, 0x7FFFFF);
     fill_rx_random(0, 1, 0x7FFFFF);
-    engine_params.in_gain[0] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
     engine_init();
     run_blocks_drain(700);   // past the 600-block fade-in
     CHECK(engine_faded_in(), "fade-in not complete");
@@ -142,9 +142,9 @@ static void test_sum_and_gain(void) {
         fill_rx_random(3, s, 0x3FFFFF);     // In 4
         fill_rx_random(2, s, 0x3FFFFF);     // In 3, muted
     }
-    engine_params.in_gain[1] = 1.0f;
-    engine_params.in_gain[3] = 1.0f;
-    engine_params.in_gain[2] = 0.0f;
+    engine_params.in_gain[IN_ADC0 + 1] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 3] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 2] = 0.0f;
     engine_params.master = 0.5f;
     engine_init();
     run_blocks_drain(700);
@@ -161,7 +161,7 @@ static void test_clip(void) {
     printf("overload clips to full scale and is counted\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 0, 0) = s24(0x700000); *rx_ch(f, 1, 0) = s24(0x700000); }
-    engine_params.in_gain[0] = engine_params.in_gain[1] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 0] = engine_params.in_gain[IN_ADC0 + 1] = 1.0f;
     engine_init();
     run_blocks_drain(700);
     CHECK(tx_ch(5, 0) == (int32_t)0x7FFFFF00, "got %08x", (unsigned)tx_ch(5, 0));
@@ -177,7 +177,7 @@ static void test_output_ceiling(void) {
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++)
         for (uint32_t s = 0; s < 2; s++) *rx_ch(f, 0, s) = s24((f & 1) ? 0x600000 : -0x600000);   // 0.75 FS
-    engine_params.in_gain[0] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
     engine_params.out_ceil = 0.5f;            // -6 dBFS
     engine_init();
     int32_t rec[BLOCK_FRAMES * 2];
@@ -213,12 +213,12 @@ static void run_sine(int blocks, float *out, size_t *n_out, size_t cap) {
 static void test_smooth_gain_change(void) {
     printf("gain change is smooth (~5 ms time constant) and lands exactly on target\n");
     reset_params();
-    engine_params.in_gain[0] = 0.0f;
+    engine_params.in_gain[IN_ADC0 + 0] = 0.0f;
     engine_init();
     static float out[20000];
     size_t n = 0;
     run_sine(700, out, &n, 0);           // fade-in done, input silent
-    engine_params.in_gain[0] = 1.0f;     // 0 -> unity jump
+    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;     // 0 -> unity jump
     n = 0;
     run_sine(250, out, &n, sizeof out / sizeof out[0]);
     // Envelope: peak per 1 ms window must not jump by more than ~25% of full swing.
@@ -233,7 +233,7 @@ static void test_smooth_gain_change(void) {
     float pk_end = 0.0f;
     for (size_t i = n - 96; i < n; i++) pk_end = fmaxf(pk_end, fabsf(out[i]));
     CHECK(fabsf(pk_end - 0.5f) < 0.01f, "settled peak %.4f (want 0.5)", pk_end);
-    CHECK(cur_in[0] == 1.0f, "gain did not land exactly on 1.0 (%.9f)", cur_in[0]);
+    CHECK(cur_in[IN_ADC0] == 1.0f, "gain did not land exactly on 1.0 (%.9f)", cur_in[IN_ADC0]);
 
     // Master mute fades too.
     n = 0;
@@ -249,7 +249,7 @@ static void test_usb_paths(void) {
     printf("USB playback is input 5; USB record carries the stereo mix\n");
     reset_params();
     engine_params.in_gain[IN_USB] = 1.0f;
-    engine_params.in_gain[0] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
     for (uint32_t f = 0; f < RING_FRAMES; f++) *rx_ch(f, 0, 1) = s24(0x010000);   // In 1 right
     engine_init();
     int32_t blk[BLOCK_FRAMES * 2], rec[BLOCK_FRAMES * 2];
@@ -280,14 +280,14 @@ static void test_meters(void) {
     printf("meters hold the block peak per input side and for the output\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++) *rx_ch(f, 3, 1) = s24(f == 10 ? 0x400000 : 0);
-    engine_params.in_gain[3] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 3] = 1.0f;
     engine_params.master = 0.5f;
     engine_init();
     run_blocks_drain(700);
     memset((void *)&engine_meters, 0, sizeof engine_meters);
     run_blocks_drain(RING_BLOCKS);
-    CHECK(fabsf(engine_meters.in[3][1] - 0.5f) < 1e-6f, "in peak %.6f", engine_meters.in[3][1]);
-    CHECK(engine_meters.in[3][0] == 0.0f, "in left %.6f", engine_meters.in[3][0]);
+    CHECK(fabsf(engine_meters.in[IN_ADC0 + 3][1] - 0.5f) < 1e-6f, "in peak %.6f", engine_meters.in[IN_ADC0 + 3][1]);
+    CHECK(engine_meters.in[IN_ADC0 + 3][0] == 0.0f, "in left %.6f", engine_meters.in[IN_ADC0 + 3][0]);
     CHECK(fabsf(engine_meters.out[1] - 0.25f) < 1e-6f, "out peak %.6f", engine_meters.out[1]);
 }
 
@@ -308,7 +308,7 @@ static void test_usb_channel_counts(void) {
     // Record only: the mix still goes to the computer.
     engine_usb_rec_ch = 2;
     for (uint32_t f = 0; f < RING_FRAMES; f++) *rx_ch(f, 2, 0) = s24(0x222222);
-    engine_params.in_gain[2] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 2] = 1.0f;
     int32_t rec[BLOCK_FRAMES * 2];
     for (int b = 0; b < 700; b++) {
         run_blocks(1);
@@ -367,7 +367,7 @@ static void test_outputs(void) {
     printf("stereo inputs feed only the front pair; each output's trim applies to it alone\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 0, 0) = s24(0x200000); *rx_ch(f, 0, 1) = s24(0x200000); }
-    engine_params.in_gain[0] = 1.0f;
+    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
     engine_params.out_trim[OUT_FR] = 0.5f;
     engine_init();
     run_blocks_drain(700);
@@ -385,8 +385,8 @@ static const double ac3_tone[N_OUT] = { 500, 700, 1000, 60, 1500, 2100 };
 static int16_t *bs;
 static uint32_t bs_frames, bs_pos;
 
-static bool load_bitstream(void) {
-    FILE *fp = fopen("ac3_51.spdif", "rb");
+static bool load_bitstream_file(const char *name) {
+    FILE *fp = fopen(name, "rb");
     if (!fp) return false;
     fseek(fp, 0, SEEK_END);
     long n = ftell(fp);
@@ -397,6 +397,8 @@ static bool load_bitstream(void) {
     return bs_frames > 0;
 }
 
+static bool load_bitstream(void) { return load_bitstream_file("ac3_51.spdif"); }
+
 // Captured output per channel, and the USB record downmix.
 #define CAP_MAX 96000
 static float cap[N_OUT][CAP_MAX], cap_rec[2][CAP_MAX];
@@ -404,6 +406,8 @@ static uint32_t cap_n;
 
 // One block: S/PDIF frames from the bitstream (or `pcm` once it has run out,
 // or always if pcm_only), then the decoder thread runs until it has nothing to do.
+static uint32_t q_max;          // largest compressed queue seen (bytes)
+
 static void ac3_block_step(int32_t pcm, bool corrupt_next) {
     uint32_t b = blk_counter % RING_BLOCKS;
     for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
@@ -417,9 +421,14 @@ static void ac3_block_step(int32_t pcm, bool corrupt_next) {
         }
     }
     run_blocks(1);
+    if (iec.rd != iec.wr) {          // compressed queue span, tail to head (includes any gap at the wrap)
+        uint32_t tail = iec.off[iec.rd & (IEC_SLOTS - 1u)];
+        uint32_t used = iec.wpos > tail ? iec.wpos - tail : iec.qsize - tail + iec.wpos;
+        if (used > q_max) q_max = used;
+    }
     static bool corrupt_pending;
     if (corrupt_next) corrupt_pending = true;
-    if (corrupt_pending && iec.len[ac3_rd_buf]) { iec.buf[ac3_rd_buf][100] ^= 0x5A; corrupt_pending = false; }
+    if (corrupt_pending && iec.rd != iec.wr) { iec.q[iec.off[iec.rd & (IEC_SLOTS - 1u)] + 100] ^= 0x5A; corrupt_pending = false; }
     while (engine_ac3_poll()) {}
     int32_t rec[BLOCK_FRAMES * 2];
     uint32_t c = spsc_count(&usb_rec_ring);
@@ -535,7 +544,138 @@ static void test_ac3(void) {
     CHECK(engine_ac3.dropped > 0 && engine_ac3.underruns == 1, "dropped %u underruns %u", engine_ac3.dropped,
           engine_ac3.underruns);
     CHECK(engine_ac3.play == AC3_PLAYING, "did not restart (%u)", engine_ac3.play);
+}
+
+// First frame index at which channel c of the capture is non-zero, from `from`.
+static uint32_t first_sound(uint32_t c, uint32_t from) {
+    for (uint32_t i = from; i < cap_n; i++) if (fabsf(cap[c][i]) > 1e-4f) return i;
+    return UINT32_MAX;
+}
+
+static void test_lipsync(void) {
+    printf("lip-sync: Dolby Digital delayed by exactly the setting, still compressed\n");
+    uint32_t base = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        reset_params();
+        engine_params.in_gain[IN_SPDIF] = 1.0f;
+        engine_params.sp_delay = pass ? LIPSYNC_MAX_FRAMES : 0u;   // 250 ms
+        engine_init();
+        run_blocks_drain(700);
+        while (engine_ac3_poll()) {}                         // the thread takes the setting
+        bs_pos = 0;
+        cap_n = 0;
+        q_max = 0;
+        uint32_t blocks = bs_frames / BLOCK_FRAMES;
+        for (uint32_t i = 0; i < blocks; i++) ac3_block_step(0, false);
+        uint32_t t = first_sound(OUT_C, 0);
+        if (!pass) base = t;
+        else {
+            printf("  first sound at %.1f ms without delay, %.1f ms with 250 ms\n", base * 1000.0 / AUDIO_FS,
+                   t * 1000.0 / AUDIO_FS);
+            CHECK(t != UINT32_MAX && t + 2 * BLOCK_FRAMES >= base + LIPSYNC_MAX_FRAMES &&
+                  t <= base + LIPSYNC_MAX_FRAMES + 2 * BLOCK_FRAMES, "delayed start %u, want %u", t,
+                  base + LIPSYNC_MAX_FRAMES);
+            printf("  compressed queue peak %u of %u bytes\n", q_max, AC3_QUEUE_BYTES);
+            CHECK(engine_ac3.dropped == 0 && engine_ac3.underruns == 0 && engine_ac3.errors == 0,
+                  "dropped %u underruns %u errors %u", engine_ac3.dropped, engine_ac3.underruns, engine_ac3.errors);
+            uint32_t a = t + 4800, b = a + 9600;
+            CHECK(b < cap_n && fabs(tone_amp(cap[OUT_C], a, b, 1000) - 0.125) < 0.008, "delayed C level");
+        }
+    }
+
+    printf("lip-sync: changing it while playing restarts cleanly at the new delay\n");
+    reset_params();
+    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_init();
+    run_blocks_drain(700);
+    bs_pos = 0;
+    cap_n = 0;
+    uint32_t blocks = bs_frames / BLOCK_FRAMES;
+    for (uint32_t i = 0; i < blocks; i++) {
+        if (i == 1500) engine_params.sp_delay = 2400u;      // 50 ms, while playing
+        ac3_block_step(0, false);
+    }
+    CHECK(engine_ac3.underruns == 0 && engine_ac3.errors == 0, "underruns %u errors %u", engine_ac3.underruns,
+          engine_ac3.errors);
+    // After the change: a gap, then the stream again from where it had got to plus the delay.
+    uint32_t chg = 1500u * BLOCK_FRAMES, gap = UINT32_MAX;
+    for (uint32_t i = chg; i < cap_n; i++) if (cap[OUT_C][i] == 0.0f) { gap = i; break; }
+    uint32_t back = first_sound(OUT_C, gap);
+    printf("  silent for %.1f ms after the change\n", (back - gap) * 1000.0 / AUDIO_FS);
+    CHECK(gap < chg + 2 * BLOCK_FRAMES && back != UINT32_MAX && back - gap >= 2400u && back - gap < 2400u + 4000u,
+          "gap %u back %u", gap, back);
     free(bs);
+
+    printf("lip-sync: worst case, 640 kbit/s at 32 kHz (3840-byte frames), 250 ms\n");
+    if (load_bitstream_file("ac3_32k.spdif")) {
+        reset_params();
+        engine_params.in_gain[IN_SPDIF] = 1.0f;
+        engine_params.sp_delay = 8000u;                      // 250 ms at 32 kHz
+        engine_init();
+        run_blocks_drain(700);
+        while (engine_ac3_poll()) {}
+        bs_pos = 0;
+        cap_n = 0;
+        q_max = 0;
+        uint32_t nb = bs_frames / BLOCK_FRAMES;
+        for (uint32_t i = 0; i < nb; i++) ac3_block_step(0, false);
+        printf("  compressed queue peak %u of %u bytes, %u frames decoded\n", q_max, AC3_QUEUE_BYTES,
+               engine_ac3.frames);
+        CHECK(engine_ac3.dropped == 0 && engine_ac3.underruns == 0 && engine_ac3.errors == 0 && engine_ac3.frames > 20,
+              "dropped %u underruns %u errors %u frames %u", engine_ac3.dropped, engine_ac3.underruns,
+              engine_ac3.errors, engine_ac3.frames);
+        free(bs);
+    } else {
+        printf("  SKIPPED: ac3_32k.spdif missing (needs ffmpeg)\n");
+    }
+
+    printf("lip-sync: S/PDIF PCM is never delayed\n");
+    reset_params();
+    for (uint32_t f = 0; f < RING_FRAMES; f++) { sp_s[f][0] = 0; sp_s[f][1] = 0; }
+    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.sp_delay = 4800u;
+    engine_init();
+    run_blocks_drain(700);
+    int bad = 0;
+    for (uint32_t i = 0; i < 100; i++) {
+        uint32_t b = blk_counter % RING_BLOCKS;
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+            uint32_t n = i * BLOCK_FRAMES + f;
+            sp_s[b * BLOCK_FRAMES + f][0] = s24((int32_t)((n * 2654435761u) >> 12) - 0x80000);
+        }
+        run_blocks_drain(1);
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++)
+            if (tx_out(b * BLOCK_FRAMES + f, OUT_FL) != sp_s[b * BLOCK_FRAMES + f][0]) bad++;
+    }
+    CHECK(bad == 0, "%d S/PDIF PCM samples delayed or changed", bad);
+}
+
+static void test_out_delay(void) {
+    printf("per-output delay: each output delayed by its own setting\n");
+    reset_params();
+    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
+    engine_params.out_delay[OUT_FR] = 100u;
+    engine_params.out_delay[OUT_FL] = 0u;
+    engine_init();
+    run_blocks_drain(700);
+    static int32_t sent[4000];
+    int bad = 0;
+    for (uint32_t i = 0; i < 100; i++) {
+        uint32_t b = blk_counter % RING_BLOCKS;
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+            uint32_t n = i * BLOCK_FRAMES + f;
+            sent[n] = s24((int32_t)((n * 2246822519u) >> 12) - 0x80000);
+            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = sent[n];
+            *rx_ch(b * BLOCK_FRAMES + f, 0, 1) = sent[n];
+        }
+        run_blocks_drain(1);
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+            uint32_t n = i * BLOCK_FRAMES + f;
+            if (tx_out(b * BLOCK_FRAMES + f, OUT_FL) != sent[n]) bad++;
+            if (n >= 100 && tx_out(b * BLOCK_FRAMES + f, OUT_FR) != sent[n - 100]) bad++;
+        }
+    }
+    CHECK(bad == 0, "%d samples wrong", bad);
 }
 
 int main(void) {
@@ -553,6 +693,8 @@ int main(void) {
     test_spdif();
     test_outputs();
     test_ac3();
+    if (bs) test_lipsync();
+    test_out_delay();
     printf(failures ? "\n%d FAILURE(S)\n" : "\nALL ENGINE TESTS PASSED\n", failures);
     return failures ? 1 : 0;
 }

@@ -242,7 +242,7 @@ static void test_protocol(void) {
     rx(2, 0x05, 0x9F);
     expect("CEC version 1.4", 3, 0x50, 0x9E, 0x05);
     rx(2, 0x05, 0x46);
-    expect("OSD name", 12, 0x50, 0x47, 'P', 'i', 'c', 'o', ' ', 'M', 'i', 'x', 'e', 'r');
+    expect("OSD name", 14, 0x50, 0x47, 'r', 'i', 'b', 'a', 'n', ' ', 'A', 'V', ' ', 'A', 'm', 'p');
     rx(2, 0x05, 0x8F);
     expect("power status on", 3, 0x50, 0x90, 0x00);
     rx(2, 0x05, 0x8C);

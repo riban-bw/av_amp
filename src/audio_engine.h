@@ -1,12 +1,13 @@
 // Core-1 audio engine: I2S ring + USB ring -> 5.1 mix -> 3 DAC rings + USB ring,
 // plus the Dolby Digital (AC-3) decoder for the S/PDIF input.
 //
-// Inputs 0..N_ADC-1 are the PCM1808s, IN_USB is USB playback and IN_SPDIF the
-// DIR9001: all stereo. Each input has a gain (incl. mute); the stereo inputs are
+// Input IN_SPDIF (first) is the DIR9001, IN_ADC0.. the PCM1808s and IN_USB (last)
+// USB playback: all stereo. Each input has a gain (incl. mute); the stereo inputs are
 // summed into the front pair. A Dolby Digital stream on S/PDIF is decoded to
 // 5.1 and feeds all six outputs through the S/PDIF input's gain. The master
 // gain and each output's trim are applied, then the output limit; USB record
-// gets a stereo downmix (before trims and limit).
+// gets a stereo downmix (before trims, delays and limit). The S/PDIF input has
+// a lip-sync delay for Dolby Digital; each output has its own delay (speaker distance).
 //
 // Core 1 runs two contexts: the mixer in a SysTick interrupt (it checks the DMA
 // ENGINE_TICKS_PER_BLOCK times per block and processes each completed block),
@@ -26,6 +27,8 @@ typedef struct {
     float out_ceil;                   // DAC ceiling, linear; 0 = none (full scale)
     uint8_t usb_mute;                 // USB can't follow the clocks: USB play is silent, record zeros
     uint8_t ac3_drc;                  // apply the stream's dynamic range control
+    uint32_t sp_delay;                // lip-sync delay for Dolby Digital from S/PDIF, frames (<= LIPSYNC_MAX_FRAMES)
+    uint16_t out_delay[N_OUT];        // per-output delay, frames (< OUT_DELAY_FRAMES)
 } engine_params_t;
 
 // Peak meters (linear, 0..1+), written by core 1, read and cleared by core 0.

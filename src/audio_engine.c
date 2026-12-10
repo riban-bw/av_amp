@@ -64,16 +64,24 @@ static float pk_in[N_IN][2], pk_out[N_OUT];
 static iec_t iec;                                     // filled by the interrupt
 static ac3_dec_t ac3;                                 // used by the thread
 static float ac3_pcm[AC3_OUT_N][AC3_BLOCK_SAMPLES];   // one decoded block
-static uint8_t ac3_rd_buf;                            // next IEC buffer the decoder takes
-// Decoded 5.1 frames: written by the thread, read by the interrupt.
+// Dolby Digital buffers: the decoded 5.1 ring (written by the thread, read by
+// the interrupt) and the compressed frame queue (written by the interrupt's
+// parser, read by the thread), which also holds the lip-sync backlog.
 static float ac3_ring[AC3_RING_FRAMES][AC3_OUT_N];
+static uint8_t ac3_queue[AC3_QUEUE_BYTES];
 static volatile uint32_t ac3_wr, ac3_rd;              // free-running frame counts
 static uint32_t ac3_pad;                              // silent frames still to play before the ring
+static volatile uint32_t ac3_dly;                     // lip-sync delay in force for AC-3 (frames)
+static volatile bool ac3_resync;                      // thread -> interrupt: drop decoded audio, restart
+// Per-output delay lines (speaker distance), after the limit.
+static float out_dl[N_OUT][OUT_DELAY_FRAMES];
+static uint32_t out_dw;
 static float ac3_blk[BLOCK_FRAMES][AC3_OUT_N];        // this block's decoded frames
 _Static_assert((AC3_RING_FRAMES & (AC3_RING_FRAMES - 1)) == 0, "AC-3 ring must be a power of two");
 // Steady state: a decoded frame is written when about AC3_PAD_FRAMES (plus
 // decode-time jitter) are left, so it must fit on top of that.
 _Static_assert(AC3_RING_FRAMES >= AC3_FRAME_SAMPLES + AC3_PAD_FRAMES, "AC-3 ring too small");
+_Static_assert((OUT_DELAY_FRAMES & (OUT_DELAY_FRAMES - 1)) == 0, "output delay line must be a power of two");
 
 static inline __attribute__((always_inline)) uint32_t cycles(void) {
     return m33_hw->dwt_cyccnt;
@@ -105,12 +113,19 @@ static inline __attribute__((always_inline)) float smooth_to(float cur, float tg
 // Take this block's decoded AC-3 frames from the ring (or silence). Returns
 // true if any decoded audio plays in this block.
 static bool __not_in_flash_func(ac3_take_block)(void) {
+    if (ac3_resync) {                        // the lip-sync delay changed: start over
+        ac3_rd = ac3_wr;
+        engine_ac3.play = AC3_IDLE;
+        __dmb();
+        ac3_resync = false;
+        return false;
+    }
     uint32_t avail = ac3_wr - ac3_rd;
     switch (engine_ac3.play) {
     case AC3_IDLE:
         if (avail >= AC3_START_FRAMES) {
             engine_ac3.play = AC3_BUFFERING;
-            ac3_pad = AC3_PAD_FRAMES;
+            ac3_pad = AC3_PAD_FRAMES + ac3_dly;  // the lip-sync delay is this silence: then constant
         } else if (!iec.hold && avail) {
             ac3_rd = ac3_wr;                 // the bitstream stopped: drop the remainder
         }
@@ -121,9 +136,11 @@ static bool __not_in_flash_func(ac3_take_block)(void) {
         /* fall through */
     default:
         if (avail < BLOCK_FRAMES) {
-            // An underrun only if bursts are still arriving (the last one less
-            // than a period ago); otherwise the stream simply ended.
-            if (iec.hold > IEC_HOLD_FRAMES - IEC_PERIOD_AC3 - BLOCK_FRAMES) engine_ac3.underruns++;
+            // An underrun only if frames are still waiting or bursts still
+            // arriving (the last one less than a period ago); otherwise the
+            // stream simply ended.
+            if (iec_queued(&iec) || iec.hold > IEC_HOLD_FRAMES - IEC_PERIOD_AC3 - BLOCK_FRAMES)
+                engine_ac3.underruns++;
             engine_ac3.play = AC3_IDLE;
             return false;
         }
@@ -140,7 +157,7 @@ static bool __not_in_flash_func(ac3_take_block)(void) {
 
 static int32_t usb_play_blk[BLOCK_FRAMES * USB_PLAY_MAX];
 static int32_t usb_rec_blk[BLOCK_FRAMES * USB_REC_MAX];
-static int32_t hw_in[N_ADC * 2];
+static int32_t hw_in[I2S_RX_LANES * 2];
 static int32_t sp_in[2];
 
 static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk) {
@@ -167,6 +184,13 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
 
     // --- Decoded Dolby Digital for this block ---
     bool ac3_on = ac3_take_block();
+    // Any AC-3 audio still in the buffers: the S/PDIF input is not PCM yet.
+    bool ac3_busy = engine_ac3.play != AC3_IDLE || ac3_wr != ac3_rd || iec_queued(&iec);
+    uint32_t od[N_OUT];
+    for (uint32_t c = 0; c < N_OUT; c++) {
+        od[c] = engine_params.out_delay[c];
+        if (od[c] >= OUT_DELAY_FRAMES) od[c] = OUT_DELAY_FRAMES - 1u;
+    }
 
     // --- Per-block gain targets and interpolation steps ---
     for (uint32_t i = 0; i < N_IN; i++) {
@@ -192,16 +216,16 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
         i2s_unpack_frame(&i2s_rx_ring[fr * RX_WORDS_PER_FRAME], hw_in);
         i2s_unpack_lane0(&i2s_spdif_ring[fr * RX_WORDS_PER_FRAME], sp_in);
         iec_frame(&iec, sp_in[0], sp_in[1]);
-        bool sp_pcm = iec.hold == 0;          // a bitstream must never be played as PCM
+        bool sp_pcm = iec.hold == 0 && !ac3_busy;   // a bitstream must never be played as PCM
 
         float mix[N_OUT];
         mix[OUT_FL] = mix[OUT_FR] = 0.0f;
         for (uint32_t i = 0; i < N_IN; i++) {
             cur_in[i] += in_d[i];
             float g = cur_in[i] * IN_SCALE, l, r;
-            if (i < N_ADC) {
-                l = (float)hw_in[2 * i] * g;
-                r = (float)hw_in[2 * i + 1] * g;
+            if (i >= IN_ADC0 && i < IN_ADC0 + N_ADC) {
+                l = (float)hw_in[2 * (i - IN_ADC0)] * g;
+                r = (float)hw_in[2 * (i - IN_ADC0) + 1] * g;
             } else if (i == IN_SPDIF) {
                 if (sp_pcm) {
                     l = (float)sp_in[0] * g;
@@ -247,15 +271,20 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
             usb_rec_blk[f * 2 + 1] = z ? 0 : to_s32(rr, &clips);
         }
 
-        // DACs: master x trim, through the output ceiling (speaker protection).
+        // DACs: master x trim, through the output ceiling (speaker protection),
+        // then each output's delay line.
         uint32_t tf = (tx_blk * BLOCK_FRAMES + f) * TX_WORDS_PER_FRAME;
+        uint32_t dw = out_dw;
         for (uint32_t c = 0; c < N_OUT; c++) {
             cur_out[c] += out_d[c];
             float o = mix[c] * cur_out[c] * fade;
             if (o > out_ceil) { o = out_ceil; clips++; } else if (o < -out_ceil) { o = -out_ceil; clips++; }
             pk_out[c] = maxf(pk_out[c], absf(o));
+            out_dl[c][dw] = o;
+            o = out_dl[c][(dw - od[c]) & (OUT_DELAY_FRAMES - 1u)];
             i2s_tx_ring[c >> 1][tf + (c & 1u)] = (uint32_t)to_s32(o, &clips);
         }
+        out_dw = (dw + 1u) & (OUT_DELAY_FRAMES - 1u);
     }
 
     // --- Land exactly on the block-end values (no accumulated rounding) ---
@@ -294,13 +323,34 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
 // AC-3 decoder (core 1 thread mode)
 // ---------------------------------------------------------------------------
 bool __not_in_flash_func(engine_ac3_poll)(void) {
-    uint32_t len = iec.len[ac3_rd_buf];
-    if (!len) return false;
+    if (ac3_resync) return false;           // the interrupt hasn't restarted yet
+    uint32_t want = engine_params.sp_delay;
+    if (want > LIPSYNC_MAX_FRAMES) want = LIPSYNC_MAX_FRAMES;
+    if (want != ac3_dly) {
+        // Lip-sync delay changed: the queued backlog and the decoded audio were
+        // sized for the old one. Drop both and start over (a short gap).
+        iec.rd = iec.wr;
+        ac3_dly = want;
+        if (engine_ac3.play != AC3_IDLE || ac3_wr != ac3_rd) {
+            __dmb();
+            ac3_resync = true;
+        }
+        return true;
+    }
+    if (iec.rd == iec.wr) return false;
+    // Starting (or restarting after an underrun): only the newest frame is
+    // wanted. Older ones would add their wait to the lip-sync delay for good.
+    if (engine_ac3.play == AC3_IDLE && ac3_wr == ac3_rd && iec_queued(&iec) > 1u) {
+        iec.dropped += iec_queued(&iec) - 1u;
+        iec.rd = (uint8_t)(iec.wr - 1u);
+    }
     // Room for a whole syncframe, so the decoder never waits half way.
     if (AC3_RING_FRAMES - (ac3_wr - ac3_rd) < AC3_FRAME_SAMPLES) return false;
     __dmb();
+    uint32_t k = iec.rd & (IEC_SLOTS - 1u);
+    uint32_t len = iec.len[k];
     uint32_t t0 = cycles();
-    const uint8_t *frame = iec.buf[ac3_rd_buf];
+    const uint8_t *frame = iec.q + iec.off[k];
     ac3.drc = engine_params.ac3_drc != 0;
     ac3_err_t e = ac3_frame_begin(&ac3, frame, (int)len);
     for (int b = 0; b < AC3_BLOCKS; b++) {
@@ -317,8 +367,7 @@ bool __not_in_flash_func(engine_ac3_poll)(void) {
         ac3_wr = w + AC3_BLOCK_SAMPLES;
     }
     __dmb();
-    iec.len[ac3_rd_buf] = 0;            // buffer back to the parser
-    ac3_rd_buf ^= 1u;
+    iec.rd++;                           // frame back to the parser
     if (e == AC3_OK) {
         engine_ac3.frames++;
         engine_ac3.acmod = (uint8_t)ac3.acmod;
@@ -411,10 +460,12 @@ void engine_init(void) {
     for (uint32_t c = 0; c < N_OUT; c++) cur_out[c] = engine_params.master * engine_params.out_trim[c];
     fade = 0.0f;
     faded_in = false;
-    iec_init(&iec);
+    iec_init(&iec, ac3_queue, AC3_QUEUE_BYTES);
     ac3_reset(&ac3);
-    ac3_rd_buf = 0;
     ac3_wr = ac3_rd = 0;
+    ac3_dly = 0;
+    ac3_resync = false;
+    out_dw = 0;
     engine_ac3.play = AC3_IDLE;
     tick_started = false;
 }

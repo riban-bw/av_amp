@@ -25,7 +25,7 @@ static size_t reply_len, reply_sent;
 // Advertising: flags + complete local name. Service UUID goes in the scan response.
 static const uint8_t adv_data[] = {
     0x02, BLUETOOTH_DATA_TYPE_FLAGS, 0x06,
-    0x0B, BLUETOOTH_DATA_TYPE_COMPLETE_LOCAL_NAME, 'P', 'i', 'c', 'o', ' ', 'M', 'i', 'x', 'e', 'r',
+    0x0D, BLUETOOTH_DATA_TYPE_COMPLETE_LOCAL_NAME, 'r', 'i', 'b', 'a', 'n', ' ', 'A', 'V', ' ', 'A', 'm', 'p',   // DEVICE_NAME
 };
 static const uint8_t scan_resp[] = {
     0x11, BLUETOOTH_DATA_TYPE_COMPLETE_LIST_OF_128_BIT_SERVICE_CLASS_UUIDS,

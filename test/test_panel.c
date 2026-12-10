@@ -12,7 +12,7 @@ static int run(const uint8_t *seq, int n) {
     return q;
 }
 
-// ADC code for the ladder: 10k pull-up, PUSH via rp to GND, K0 via rk, with tolerance factors.
+// ADC code for the ladder: 10k pull-up, PUSH via rp to GND, BACK via rk, with tolerance factors.
 static int ladder(int push, int k0, double pu, double rp, double rk) {
     double g = 0;
     if (push) g += 1.0 / rp;

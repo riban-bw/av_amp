@@ -92,7 +92,6 @@ static void update_bridge(void) {
 }
 
 void usb_audio_init(void) {
-    rs_tables_init();
     update_bridge();
     apply_format();
     engine_usb_rec_ch = cfg_rec;

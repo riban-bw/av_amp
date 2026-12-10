@@ -13,7 +13,7 @@
 typedef enum {
     UI_ROTATE,   // value = detents, positive = clockwise
     UI_PRESS,    // encoder push (short)
-    UI_BACK,     // separate key (K0)
+    UI_BACK,     // separate key (BACK)
     UI_LONG,     // encoder push held 0.6 s: same as UI_BACK
 } ui_ev_t;
 

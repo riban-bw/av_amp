@@ -11,6 +11,20 @@ const char *const mixer_out_names[N_OUT] = { "fl", "fr", "c", "lfe", "sl", "sr" 
 const char *const mixer_out_labels[N_OUT] = { "Front L", "Front R", "Centre", "LFE", "Surround L", "Surround R" };
 bool mixer_in_present[N_IN];
 bool mixer_clock_mute;
+static uint32_t mixer_fs = AUDIO_FS;
+
+void mixer_set_fs(uint32_t fs) {
+    if (fs < 8000u || fs > 192000u) fs = AUDIO_FS;
+    if (fs == mixer_fs) return;
+    mixer_fs = fs;
+    mixer_apply();
+}
+
+static uint32_t ms_to_frames(float ms, uint32_t max_frames) {
+    if (!(ms > 0.0f)) return 0;
+    float f = ms * (float)mixer_fs / 1000.0f + 0.5f;
+    return f >= (float)(max_frames - 1u) ? max_frames - 1u : (uint32_t)f;
+}
 
 float mixer_clamp(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -23,7 +37,7 @@ float mixer_db_to_lin(float db) {
 
 int mixer_input_parse(const char *s) {
     if (strcmp(s, "usb") == 0) return (int)IN_USB;
-    if (strcmp(s, "spdif") == 0) return (int)IN_SPDIF;
+    if (strcmp(s, "spdif") == 0 || strcmp(s, "tv") == 0) return (int)IN_SPDIF;
     char *end;
     long n = strtol(s, &end, 10);
     if (*end || n < 1 || n > (long)N_IN) return -1;
@@ -38,19 +52,32 @@ int mixer_output_parse(const char *s) {
     return (int)n - 1;
 }
 
+const char *const mixer_name_presets[] = {
+    "TV", "Blu-ray", "DVD", "CD", "Streamer", "Turntable", "Tuner", "Radio", "Tape", "Games console",
+    "PC", "Laptop", "Phone", "Tablet", "Satellite", "Cable box", "Media player", "Projector", "DAC",
+    "Microphone", "Aux",
+};
+const int mixer_name_preset_count = (int)(sizeof mixer_name_presets / sizeof mixer_name_presets[0]);
+
+void mixer_default_name(int i, char *buf, size_t cap) {
+    if (i == (int)IN_SPDIF) snprintf(buf, cap, "TV");
+    else if (i == (int)IN_USB) snprintf(buf, cap, "USB");
+    else snprintf(buf, cap, "Line %d", i - (int)IN_ADC0 + 1);
+}
+
 void mixer_defaults(mixer_state_t *m) {
     memset(m, 0, sizeof *m);
     for (int i = 0; i < (int)N_IN; i++) {
         mix_input_t *in = &m->in[i];
-        if (i < (int)N_ADC) snprintf(in->name, NAME_LEN, "In %d", i + 1);
-        else if (i == (int)IN_USB) snprintf(in->name, NAME_LEN, "USB");
-        else snprintf(in->name, NAME_LEN, "S/PDIF");
+        mixer_default_name(i, in->name, NAME_LEN);
         in->gain_db = 0.0f;
     }
     m->out.gain_db = -10.0f;     // conservative master level
     m->out.limit_db = -3.0f;     // the DAC feeds the speaker amplifier: keep below its clipping point
     for (int c = 0; c < (int)N_OUT; c++) m->out.trim_db[c] = 0.0f;
     m->ac3_drc = true;           // A/52: decoders apply the stream's compression by default
+    m->lipsync_ms = 0.0f;
+    for (int c = 0; c < (int)N_OUT; c++) m->out.delay_ms[c] = 0.0f;
 }
 
 void mixer_apply(void) {
@@ -66,4 +93,7 @@ void mixer_apply(void) {
     for (int c = 0; c < (int)N_OUT; c++)
         engine_params.out_trim[c] = mixer_db_to_lin(mixer_clamp(mixer.out.trim_db[c], TRIM_MIN_DB, TRIM_MAX_DB));
     engine_params.ac3_drc = mixer.ac3_drc ? 1 : 0;
+    for (int c = 0; c < (int)N_OUT; c++)
+        engine_params.out_delay[c] = (uint16_t)ms_to_frames(mixer.out.delay_ms[c], OUT_DELAY_FRAMES);
+    engine_params.sp_delay = ms_to_frames(mixer.lipsync_ms, LIPSYNC_MAX_FRAMES + 1u);
 }

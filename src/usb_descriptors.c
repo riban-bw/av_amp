@@ -177,7 +177,7 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
 // Strings
 // ---------------------------------------------------------------------------
 static const char *const strings[] = {
-    [STR_MANUF] = "Pico Mixer Project",
+    [STR_MANUF] = "riban",
     [STR_PRODUCT] = DEVICE_NAME,
     [STR_AUDIO] = DEVICE_NAME,
     [STR_PLAY] = DEVICE_NAME " Playback",

@@ -1,5 +1,6 @@
 #include "console.h"
 #include "control.h"
+#include "board_config.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -65,7 +66,7 @@ static stdio_driver_t cdc_stdio = {
 
 void console_init(void) {
     stdio_set_driver_enabled(&cdc_stdio, true);
-    printf("\n%s ready. Type 'help'.\n", "Pico Mixer");
+    printf("\n%s ready. Type 'help'.\n", DEVICE_NAME);
 }
 
 void console_task(void) {

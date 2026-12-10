@@ -1,4 +1,4 @@
-// lwIP configuration for the Pico Mixer (NO_SYS, poll mode).
+// lwIP configuration for the riban AV Amp (NO_SYS, poll mode).
 #pragma once
 
 #define NO_SYS                      1
@@ -35,7 +35,7 @@
 #define DHCP_DOES_ARP_CHECK         0
 #define LWIP_DHCP_DOES_ACD_CHECK    0
 
-// mDNS responder (pico-mixer.local)
+// mDNS responder (riban-av-amp.local)
 #define LWIP_MDNS_RESPONDER         1
 #define LWIP_IGMP                   1
 #define LWIP_NUM_NETIF_CLIENT_DATA  1

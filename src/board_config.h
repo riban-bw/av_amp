@@ -1,4 +1,4 @@
-// Board-level configuration for the Pico Mixer.
+// Board-level configuration for the riban AV Amp.
 //
 // A mixer with 5.1 outputs: 4 stereo analogue inputs (4 x PCM1808), USB playback
 // (input 5) and S/PDIF (input 6, from a DIR9001 receiver module, optical or
@@ -38,12 +38,22 @@
 #define N_DAC                   3u       // PCM5102A: front L/R, centre/LFE, surround L/R
 
 // ---------------------------------------------------------------------------
-// Mixer topology: everything is stereo
+// Mixer topology: stereo inputs, 5.1 output
 // ---------------------------------------------------------------------------
-#define N_ADC                   I2S_RX_LANES        // stereo analogue inputs
-#define IN_USB                  N_ADC               // input 5: USB playback
-#define IN_SPDIF                (N_ADC + 1u)        // input 6: S/PDIF (DIR9001)
-#define N_IN                    (N_ADC + 2u)        // stereo mixer inputs: In 1-4, USB, S/PDIF
+// Number of PCM1808 boards fitted, set at build time (cmake -DAMP_ADCS=n,
+// 0-4; they fill data lines GP4 upwards). Nothing is detected at run time.
+#ifndef AMP_ADCS
+#define AMP_ADCS              4
+#endif
+#define N_ADC                   ((uint32_t)(AMP_ADCS))   // stereo analogue inputs ("Line 1".."Line n")
+#if AMP_ADCS < 0 || AMP_ADCS > 4
+#error "AMP_ADCS must be 0-4"
+#endif
+// Inputs, in order: 1 S/PDIF, 2..N_ADC+1 the ADCs, then USB.
+#define IN_SPDIF                0u                  // input 1: S/PDIF (DIR9001)
+#define IN_ADC0                 1u                  // inputs 2..: Line 1..N_ADC
+#define IN_USB                  (N_ADC + 1u)        // last input: USB playback
+#define N_IN                    (N_ADC + 2u)        // stereo mixer inputs
 #define N_OUT                   (N_DAC * 2u)        // outputs, in this order:
 #define OUT_FL                  0u                  //   DAC 1 left: front left (and speaker amp)
 #define OUT_FR                  1u                  //   DAC 1 right: front right (and speaker amp)
@@ -108,12 +118,15 @@
 #define PIN_DDC_SCL             19u      // I2C1 SCL -> level shifter M8 -> HDMI pin 15
 // No GPIO is free. HDMI hot plug (pin 19) is not wired: the TV is detected by
 // polling its EDID over DDC (hdmi.c).
+// TODO: if a future change frees a GPIO, reinstate hot plug on it (HDMI pin 19
+// through a 15k/22k divider; hdmi.c had a debounced hpd_poll), keeping the DDC
+// probe only as a fallback. See DESIGN.md section 8.
 #define PIN_IR                  20u      // IR receiver output (active low)
 #define PIN_LCD_BL              21u      // display backlight PWM, via PNP Q1 (low = on)
 #define PIN_LCD_DC              22u      // ST7789 data/command
 #define PIN_LCD_SCK             26u      // SPI1 SCK  -> module SCL
 #define PIN_LCD_MOSI            27u      // SPI1 TX   -> module SDA
-#define PIN_KEYS                28u      // ADC2: PUSH and K0 on a resistor ladder
+#define PIN_KEYS                28u      // ADC2: PUSH and BACK on a resistor ladder
 #define KEYS_ADC_INPUT          2u
 // The module's CS is tied to GND (SPI mode 3), RES has an RC power-on reset and
 // the backlight is switched by Q1 from GP21, so the display needs only SCK, MOSI, DC and BL.
@@ -149,8 +162,12 @@
 // ---------------------------------------------------------------------------
 // Device identity
 // ---------------------------------------------------------------------------
-#define DEVICE_NAME             "Pico Mixer"
-#define DEVICE_HOSTNAME         "pico-mixer"
+#define DEVICE_NAME             "riban AV Amp"
+#define DEVICE_HOSTNAME         "riban-av-amp"
+#ifndef AMP_VERSION
+#define AMP_VERSION             "0.1.0"      // set by CMakeLists.txt (project VERSION)
+#endif
+#define AMP_COPYRIGHT           "Copyright 2026 riban"
 #define USB_VID                 0xCAFEu  // placeholder: replace before shipping
 #define USB_PID                 0x4D58u
 
@@ -163,4 +180,15 @@
 #define AC3_RING_FRAMES         2048u    // decoded 5.1 frames buffered for the engine (power of two)
 #define AC3_START_FRAMES        1536u    // one syncframe decoded before playing starts
 #define AC3_PAD_FRAMES          256u     // then this much silence first: margin for decode jitter
+// Lip-sync delay, Dolby Digital from S/PDIF only (PCM is never delayed). The
+// decoded output starts that much later while the syncframes wait, still
+// compressed, in the queue. Worst case 640 kbit/s at 32 kHz (3840-byte frames):
+// 250 ms + the decoded ring's 2048 frames + the 256-frame cushion is 9 frames,
+// 34.6 KB; test_engine checks it at the size below.
+#define LIPSYNC_MAX_MS          250u
+#define LIPSYNC_MAX_FRAMES      12000u   // 250 ms at 48 kHz (AC-3 is 32-48 kHz)
+#define AC3_QUEUE_BYTES         36864u   // compressed syncframes waiting
+// Per-output delay (speaker distance), a 1024-frame line per output: 21 ms at 48 kHz.
+#define OUT_DELAY_FRAMES        1024u
+#define OUT_DELAY_MAX_MS        20u
 #define ENGINE_TICKS_PER_BLOCK  4u       // SysTick interrupts per 48 kHz block (each checks the DMA)

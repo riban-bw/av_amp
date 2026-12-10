@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pico Mixer</title>
+<title>riban AV Amp</title>
 <style>
 :root{--bg:#15171a;--panel:#1f2226;--line:#2c3036;--text:#e6e8eb;--dim:#8b929b;--acc:#4ea1ff;--mute:#e5534b;--ok:#3fb950;--warn:#d29922}
 *{box-sizing:border-box}
@@ -43,10 +43,10 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
 </head>
 <body>
 <header>
-  <h1 id="title">Pico Mixer</h1>
+  <h1 id="title">riban AV Amp</h1>
   <span id="status">connecting…</span>
   <nav>
-    <button data-tab="mix" class="on">Mixer</button>
+    <button data-tab="mix" class="on">Levels</button>
     <button data-tab="set">Settings</button>
   </nav>
 </header>
@@ -55,6 +55,10 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
     <h2>Output (5.1)</h2>
     <div id="master"></div>
     <div id="trims"></div>
+    <h2>Delay</h2>
+    <p class="db">Lip-sync delays Dolby Digital from the S/PDIF input (TV, player) to match the picture; PCM is not delayed. Speaker delays line up
+      speakers at different distances: about 1 ms per 34 cm closer than the farthest one.</p>
+    <div id="delays"></div>
     <h2>Inputs (stereo)</h2>
     <div class="tools"><label><input type="checkbox" id="showall"> show inputs not fitted</label></div>
     <div id="inputs"></div>
@@ -66,14 +70,12 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
       <p><button class="t" id="wifi-save">Connect</button> <span id="wifi-msg" class="db"></span></p>
     </div>
     <div class="card"><b>S/PDIF input and TV (HDMI)</b>
-      <p class="db">The DIR9001 receiver (optical or coax) is input 6. While it has a signal its clocks run the whole
-        mixer at the source's rate; USB audio pauses if that rate is not 48 kHz. For the TV's sound, patch the
+      <p class="db">The DIR9001 receiver (optical or coax) is input 1. While it has a signal its clocks run the whole
+        amplifier at the source's rate; USB audio is resampled at 44.1 or 48 kHz and pauses at other rates. For the TV's sound, patch the
         ARC socket into the receiver's coax input.</p>
       <pre id="spdif"></pre>
       <label>HDMI control (CEC): the TV remote's volume and mute keys set the master level</label>
       <select id="cec"><option value="on">on</option><option value="off">off</option></select>
-      <label>Ask the TV to send its sound by ARC</label>
-      <select id="arc"><option value="on">on</option><option value="off">off</option></select>
       <label>HDMI physical address (auto reads it from the TV)</label>
       <input type="text" id="pa" placeholder="auto, or e.g. 2.0.0.0" style="max-width:200px"> <button class="t" id="pa-set">Set</button>
       <pre id="hdmi"></pre>
@@ -84,7 +86,7 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
       <pre id="ir-list"></pre>
     </div>
     <div class="card"><b>Hardware</b>
-      <p><button class="t" id="rescan">Rescan ADC boards</button></p>
+      <p class="db">The number of ADC boards is set when the firmware is built.</p>
       <pre id="hw"></pre>
     </div>
     <div class="card"><b>USB audio (stereo)</b>
@@ -97,10 +99,17 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
       <label>Brightness <span id="bright-v" class="db"></span></label>
       <input type="range" id="bright" min="5" max="100" step="5" style="max-width:320px">
       <label>Dim when untouched for</label>
-      <select id="dim"><option value="0">never</option><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select>
+      <select id="dim"><option value="0">off</option><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option></select>
+      <label>Blank (backlight off) when untouched for</label>
+      <select id="blank"><option value="0">off</option><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option></select>
+      <label>Blank when untouched and silent (no audio on any input or output) for</label>
+      <select id="silent"><option value="0">off</option><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option></select>
+      <label>Level meters on the display</label>
+      <select id="meters"><option value="on">on</option><option value="off">off</option></select>
+      <datalist id="names"><option>TV</option><option>Blu-ray</option><option>DVD</option><option>CD</option><option>Streamer</option><option>Turntable</option><option>Tuner</option><option>Radio</option><option>Tape</option><option>Games console</option><option>PC</option><option>Laptop</option><option>Phone</option><option>Tablet</option><option>Satellite</option><option>Cable box</option><option>Media player</option><option>Projector</option><option>DAC</option><option>Microphone</option><option>Aux</option></datalist>
     </div>
     <div class="card"><b>Device</b>
-      <p><button class="t" id="save">Save now</button> <button class="t" id="defaults">Factory defaults</button> <button class="t" id="reboot">Reboot</button></p>
+      <p><button class="t" id="defaults">Factory defaults</button> <button class="t" id="reboot">Reboot</button></p>
     </div>
     <div class="card"><b>Command</b>
       <label>Any console command (try "help")</label>
@@ -146,9 +155,21 @@ function choice(title,opts,cur,onchange){
   s.addEventListener("change",()=>onchange(s.value));
   return s;
 }
+// Click a name to rename it: type, or pick a common source name. Empty = the factory name.
 function renamer(span,prefix){
   span.title="click to rename";
-  span.addEventListener("click",()=>{const n=prompt("Name",span.textContent);if(n){span.textContent=n.slice(0,11);cmd(prefix+" name "+n);}});
+  span.addEventListener("click",()=>{
+    if(span.querySelector("input"))return;
+    const old=span.textContent;
+    const i=el("input",{list:"names",maxlength:"15",value:old,style:"width:9em"});
+    i.setAttribute("aria-label","Input name");
+    span.textContent="";span.append(i);i.focus();i.select();
+    let done=false;
+    const finish=async ok=>{if(done)return;done=true;const n=i.value.trim();span.textContent=ok?(n||old):old;
+      if(ok&&n!==old){await cmd(prefix+" name "+n);S=null;loadState();}};
+    i.addEventListener("keydown",e=>{if(e.key==="Enter")finish(true);if(e.key==="Escape")finish(false);});
+    i.addEventListener("blur",()=>finish(true));
+  });
 }
 // A fader with a stereo pair of meters (ids p+"l", p+"r").
 const stereo=(f,p)=>el("div",{class:"fader"},[f.r,el("div",{class:"meter"},el("i",{id:p+"l"})),el("div",{class:"meter"},el("i",{id:p+"r"}))]);
@@ -176,6 +197,17 @@ function buildMaster(){
     tb.append(el("div",{class:"row"},[el("span",{class:"name"},"Trim "+labels[c]),
       el("div",{class:"fader"},[r,el("div",{class:"meter"},el("i",{id:"mo"+c}))]),db,el("span"),opts]));
   });
+  // Delays: lip-sync for Dolby Digital on S/PDIF, then one per output.
+  const dl=$("#delays");dl.textContent="";
+  const drow=(label,v,max,step,dp,key,c)=>{
+    const val=el("span",{class:"db"},v.toFixed(dp)+" ms");
+    const r=el("input",{type:"range",min:"0",max:String(max),step:String(step),value:String(v)});
+    r.setAttribute("aria-label",label+" delay");
+    r.addEventListener("input",()=>{const x=parseFloat(r.value);val.textContent=x.toFixed(dp)+" ms";send("dl"+key,c+" "+x.toFixed(dp));});
+    dl.append(el("div",{class:"row"},[el("span",{class:"name"},label),el("div",{class:"fader"},[r]),val,el("span"),el("span")]));
+  };
+  drow("Lip-sync (Dolby Digital)",o.lipsync||0,250,10,0,"ls","delay lipsync");
+  names.forEach((k,c)=>drow(labels[c],(o.delay||[])[c]||0,20,0.1,1,k,"delay "+k));
 }
 function buildInputs(){
   const box=$("#inputs");box.textContent="";
@@ -234,27 +266,27 @@ async function loadSettings(){
   $("#usb-play").value=s.usbcfg.play;
   $("#usb-bits").value=s.usbcfg.bits;
   $("#bright").value=s.display.brightness;$("#bright-v").textContent=s.display.brightness+" %";
-  $("#dim").value=s.display.dim;
+  for(const k of ["dim","blank","silent"])$("#"+k).value=s.display[k];
+  $("#meters").value=s.display.meters?"on":"off";
   $("#usb-msg").textContent="";
-  $("#cec").value=s.hdmi.cec?"on":"off";$("#arc").value=s.hdmi.arc_en?"on":"off";
+  $("#cec").value=s.hdmi.cec?"on":"off";
   $("#spdif").textContent=(await cmd("spdif")).reply.replace(/^ok /,"").split(" ").join("\n");
   $("#pa").value=s.hdmi.pa_auto?"auto":s.hdmi.pa;
   $("#hdmi").textContent=(await cmd("hdmi")).reply.replace(/^ok /,"").split(" ").join("\n");
 }
-for(const k of ["cec","arc"])$("#"+k).addEventListener("change",async e=>{await cmd(`hdmi ${k} ${e.target.value}`);loadSettings();});
+for(const k of ["cec"])$("#"+k).addEventListener("change",async e=>{await cmd(`hdmi ${k} ${e.target.value}`);loadSettings();});
 $("#pa-set").addEventListener("click",async()=>{const r=await cmd("hdmi pa "+($("#pa").value.trim()||"auto"));if(!r.ok)alert(r.reply);loadSettings();});
 $("#bright").addEventListener("input",e=>{$("#bright-v").textContent=e.target.value+" %";send("br","display brightness "+e.target.value);});
-$("#dim").addEventListener("change",e=>cmd("display dim "+e.target.value));
-$("#rescan").addEventListener("click",async()=>{await cmd("hw scan");S=null;loadState();loadSettings();});
+for(const k of ["dim","blank","silent"])$("#"+k).addEventListener("change",e=>cmd("display "+k+" "+(+e.target.value||"off")));
+$("#meters").addEventListener("change",e=>cmd("display meters "+e.target.value));
 $("#usb-apply").addEventListener("click",async()=>{
   const r=await cmd(`usbcfg ${$("#usb-rec").value} ${$("#usb-play").value} ${$("#usb-bits").value}`);
   $("#usb-msg").textContent=r.reply;S=null;loadState();
 });
 $("#ir-learn").addEventListener("click",async()=>{$("#ir-list").textContent=(await cmd("ir learn "+$("#ir-act").value)).reply;setTimeout(loadSettings,8000);});
 $("#wifi-save").addEventListener("click",async()=>{const r=await cmd("wifi "+$("#ssid").value+" "+$("#pass").value);$("#wifi-msg").textContent=r.reply+" — the page will reconnect on the new network";});
-$("#save").addEventListener("click",async()=>alert((await cmd("save")).reply));
 $("#defaults").addEventListener("click",async()=>{if(confirm("Restore factory defaults?")){await cmd("defaults");S=null;loadState();}});
-$("#reboot").addEventListener("click",async()=>{if(confirm("Reboot the mixer?"))await cmd("reboot");});
+$("#reboot").addEventListener("click",async()=>{if(confirm("Reboot the amplifier?"))await cmd("reboot");});
 $("#cmd").addEventListener("keydown",async e=>{if(e.key==="Enter"){$("#cmd-out").textContent=(await cmd(e.target.value)).reply;}});
 loadState();setInterval(loadState,2000);setInterval(loadMeters,150);
 </script>

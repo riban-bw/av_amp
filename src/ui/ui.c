@@ -38,7 +38,7 @@
 // ---------------------------------------------------------------------------
 // Screens
 // ---------------------------------------------------------------------------
-typedef enum { S_HOME, S_MENU, S_INPUTS, S_STRIP, S_OUT, S_TV, S_USB, S_HW, S_NET, S_DISP } scr_t;
+typedef enum { S_HOME, S_MENU, S_INPUTS, S_STRIP, S_OUT, S_DELAY, S_TV, S_USB, S_INFO, S_NET, S_DISP, S_NAMES, S_EDIT } scr_t;
 
 typedef struct {
     scr_t s;
@@ -56,6 +56,14 @@ static uint32_t now, last_input, last_rotate;
 static char toast_msg[48];
 static uint32_t toast_until;
 static int usb_rec, usb_play, usb_bits;   // pending values on the USB screen
+static uint32_t last_audio;               // last time any input or output had a signal
+
+// Custom name editor: turn to pick a character, press to add it. The wheel
+// starts on OK (save) and DEL (delete the last character).
+static const char ed_chars[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-&+/.'()!";
+#define ED_N ((int)sizeof ed_chars - 1 + 2)
+static char ed_buf[NAME_LEN];
+static int ed_pos;                        // 0 OK, 1 DEL, 2.. ed_chars
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -94,10 +102,10 @@ static void fmt_db(char *b, size_t n, float db) {
     else snprintf(b, n, "%.1f", (double)db);
 }
 
-// Short input label: "1".."4", "USB", "S/P".
+// Short input label: "TV" (the S/PDIF input), line "1".."4", "USB".
 static const char *in_tag(int i) {
     static const char *const tags[] = { "1", "2", "3", "4", "5", "6", "7", "8" };
-    return i == (int)IN_USB ? "USB" : (i == (int)IN_SPDIF ? "S/P" : tags[i]);
+    return i == (int)IN_USB ? "USB" : (i == (int)IN_SPDIF ? "TV" : tags[i - (int)IN_ADC0]);
 }
 
 // "44.1 kHz", "48 kHz"
@@ -121,23 +129,26 @@ typedef enum { R_INFO, R_VALUE, R_TOGGLE, R_ACTION, R_LINK } rtype_t;
 typedef struct {
     rtype_t t;
     int id;
-    char label[24];
+    char label[28];
     char value[40];
     uint16_t vcol;
 } row_t;
 
 enum {   // row ids
-    P_GAIN, P_MUTE, P_SIG,
+    P_GAIN, P_MUTE, P_SIG, P_NAME,
     O_GAIN, O_MUTE, O_LIMIT, O_TRIM0, O_TRIM_LAST = O_TRIM0 + N_OUT - 1, O_DRC,
-    M_INPUTS, M_OUTPUT, M_TV, M_USB, M_HW, M_NET, M_DISP, M_SAVE,
-    T_SPDIF, T_FMT, T_CLOCK, T_USBFS, T_TV, T_ARC, T_SAM, T_CEC, T_ARCEN,
-    D_BRIGHT, D_DIM,
+    L_LIPSYNC, L_CH0, L_CH_LAST = L_CH0 + N_OUT - 1,
+    M_INPUTS, M_OUTPUT, M_DELAY, M_TV, M_USB, M_INFO, M_NET, M_DISP,
+    T_SPDIF, T_FMT, T_CLOCK, T_USBFS, T_TV, T_ARC, T_SAM, T_CEC,
+    D_BRIGHT, D_DIM, D_BLANK, D_SILENT, D_METERS,
+    NM_DEFAULT, NM_CUSTOM,
     U_REC, U_PLAY, U_BITS, U_APPLY,
-    H_CLOCK, H_ADCS, H_SCAN,
+    I_VER, I_CLOCK, I_LOAD, I_DD, I_DROP, I_CLIP, I_UP, I_COPY,
+    NM_PRESET0,                 // + index into mixer_name_presets
     N_STATE, N_SSID, N_IP, N_BLE, N_WIFI,
 };
 
-static row_t rows[12];
+static row_t rows[32];
 static int nrows;
 
 static row_t *add(rtype_t t, int id, const char *label) {
@@ -161,8 +172,22 @@ static void level_value(row_t *r, float db) {
     snprintf(r->value, sizeof r->value, "%s dB", b);
 }
 
+// "OFF", "after 5 min", "after 2 h"
+static void minutes_value(row_t *r, unsigned m) {
+    if (m == 0) {
+        snprintf(r->value, sizeof r->value, "OFF");
+        r->vcol = C_DIM;
+    } else if (m < 60) {
+        snprintf(r->value, sizeof r->value, "after %u min", m);
+    } else {
+        snprintf(r->value, sizeof r->value, "after %u h", m / 60u);
+    }
+}
+
 static void build_strip_rows(void) {
     const mix_input_t *in = &mixer.in[F->idx];
+    row_t *nr = add(R_LINK, P_NAME, "Name");
+    snprintf(nr->value, sizeof nr->value, "%s", in->name);
     level_value(add(R_VALUE, P_GAIN, "Gain"), in->gain_db);
     onoff(add(R_TOGGLE, P_MUTE, "Mute"), in->mute, C_MUTE);
     if (F->idx == (int)IN_SPDIF) {
@@ -197,47 +222,36 @@ static void build_out_rows(void) {
     onoff(add(R_TOGGLE, O_DRC, "Dolby compression"), mixer.ac3_drc, C_OK);
 }
 
-static int count_present_adc(void) {
-    int n = 0;
-    for (int i = 0; i < (int)N_ADC; i++) n += mixer_in_present[i];
-    return n;
-}
-
 static void build_rows(void) {
     nrows = 0;
     ui_status_t st;
     switch (F->s) {
     case S_MENU: {
+        // Just the screens: their values are inside.
+        add(R_LINK, M_INPUTS, "Inputs");
+        add(R_LINK, M_OUTPUT, "Output");
+        add(R_LINK, M_DELAY, "Delay");
+        add(R_LINK, M_TV, "S/PDIF & TV");
+        add(R_LINK, M_USB, "USB audio");
         ui_host_status(&st);
-        row_t *r = add(R_LINK, M_INPUTS, "Inputs");
-        snprintf(r->value, sizeof r->value, "%d + %s", count_present_adc(),
-                 mixer_in_present[IN_USB] ? "USB, S/PDIF" : "S/PDIF");
-        r = add(R_LINK, M_OUTPUT, "Output");
-        char db[16];
-        fmt_db(db, sizeof db, mixer.out.gain_db);
-        snprintf(r->value, sizeof r->value, "%s dB%s", db, mixer.out.mute ? ", muted" : "");
-        if (mixer.out.mute) r->vcol = C_MUTE;
-        r = add(R_LINK, M_TV, "S/PDIF & TV");
-        if (st.spdif_master && st.spdif_fmt[0] && strcmp(st.spdif_fmt, "PCM") != 0)
-            snprintf(r->value, sizeof r->value, "%s", st.spdif_fmt);
-        else if (st.spdif_master) fmt_khz(r->value, sizeof r->value, st.fs);
-        else if (st.tv) snprintf(r->value, sizeof r->value, "TV connected");
-        else snprintf(r->value, sizeof r->value, "no signal");
-        if (st.spdif_master) r->vcol = C_OK;
-        r = add(R_LINK, M_USB, "USB audio");
-        snprintf(r->value, sizeof r->value, "%s%s%s, %d-bit", settings.usb_play_ch ? "play" : "",
-                 settings.usb_play_ch && settings.usb_rec_ch ? " + " : "", settings.usb_rec_ch ? "rec" : "",
-                 settings.usb_bytes * 8);
-        r = add(R_LINK, M_HW, "Hardware");
-        snprintf(r->value, sizeof r->value, "%s", st.clock_ok ? "clock ok" : "no clock");
-        r->vcol = st.clock_ok ? C_TEXT : C_MUTE;
-        if (st.wireless) {
-            r = add(R_LINK, M_NET, "Network");
-            snprintf(r->value, sizeof r->value, "%s", st.wifi);
+        if (st.wireless) add(R_LINK, M_NET, "Network");
+        add(R_LINK, M_DISP, "Display");
+        add(R_LINK, M_INFO, "Info");
+        break;
+    }
+    case S_NAMES: {
+        char def[NAME_LEN], lbl[28];
+        mixer_default_name(F->idx, def, sizeof def);
+        snprintf(lbl, sizeof lbl, "Default (%s)", def);
+        add(R_ACTION, NM_DEFAULT, lbl);
+        row_t *r = add(R_ACTION, NM_CUSTOM, "Custom...");
+        snprintf(r->value, sizeof r->value, "dial in");
+        r->vcol = C_DIM;
+        for (int k = 0; k < mixer_name_preset_count && nrows < (int)(sizeof rows / sizeof rows[0]); k++) {
+            r = add(R_ACTION, NM_PRESET0 + k, mixer_name_presets[k]);
+            if (strcmp(mixer_name_presets[k], mixer.in[F->idx].name) == 0) snprintf(r->value, sizeof r->value, "current");
+            r->vcol = C_OK;
         }
-        r = add(R_LINK, M_DISP, "Display");
-        snprintf(r->value, sizeof r->value, "%u %%", settings.lcd_brightness);
-        add(R_ACTION, M_SAVE, "Save settings now");
         break;
     }
     case S_TV: {
@@ -269,7 +283,6 @@ static void build_rows(void) {
         snprintf(r->value, sizeof r->value, "%s", st.sam ? "off, TV remote here" : "on");
         r->vcol = st.sam ? C_OK : C_DIM;
         onoff(add(R_TOGGLE, T_CEC, "HDMI control (CEC)"), settings.cec_enabled, C_OK);
-        if (settings.cec_enabled) onoff(add(R_TOGGLE, T_ARCEN, "Start ARC"), settings.cec_arc, C_OK);
         break;
     }
     case S_STRIP:
@@ -278,13 +291,24 @@ static void build_rows(void) {
     case S_OUT:
         build_out_rows();
         break;
+    case S_DELAY: {
+        row_t *r = add(R_VALUE, L_LIPSYNC, "Lip-sync (Dolby)");
+        snprintf(r->value, sizeof r->value, "%.0f ms", (double)mixer.lipsync_ms);
+        if (mixer.lipsync_ms <= 0.0f) r->vcol = C_DIM;
+        for (int c = 0; c < (int)N_OUT; c++) {
+            r = add(R_VALUE, L_CH0 + c, mixer_out_labels[c]);
+            snprintf(r->value, sizeof r->value, "%.1f ms", (double)mixer.out.delay_ms[c]);
+            if (mixer.out.delay_ms[c] <= 0.0f) r->vcol = C_DIM;
+        }
+        break;
+    }
     case S_DISP: {
         row_t *r = add(R_VALUE, D_BRIGHT, "Brightness");
         snprintf(r->value, sizeof r->value, "%u %%", settings.lcd_brightness);
-        r = add(R_VALUE, D_DIM, "Dim when idle");
-        if (settings.lcd_dim_min == 0) snprintf(r->value, sizeof r->value, "never");
-        else if (settings.lcd_dim_min < 60) snprintf(r->value, sizeof r->value, "after %u min", settings.lcd_dim_min);
-        else snprintf(r->value, sizeof r->value, "after %u h", settings.lcd_dim_min / 60u);
+        minutes_value(add(R_VALUE, D_DIM, "Dim when idle"), settings.lcd_dim_min);
+        minutes_value(add(R_VALUE, D_BLANK, "Blank when idle"), settings.lcd_blank_min);
+        minutes_value(add(R_VALUE, D_SILENT, "Blank when silent"), settings.lcd_silent_min);
+        onoff(add(R_TOGGLE, D_METERS, "Level meters"), settings.lcd_meters, C_OK);
         break;
     }
     case S_USB: {
@@ -299,13 +323,35 @@ static void build_rows(void) {
         r->vcol = same ? C_DIM : C_WARN;
         break;
     }
-    case S_HW: {
+    case S_INFO: {
         ui_host_status(&st);
-        row_t *r = add(R_INFO, H_CLOCK, "Clock (Pico)");
-        snprintf(r->value, sizeof r->value, "%s", st.clock_ok ? "running" : "missing");
+        control_health_t h;
+        control_health(&h);
+        row_t *r = add(R_INFO, I_VER, DEVICE_NAME);
+        snprintf(r->value, sizeof r->value, "v%s", AMP_VERSION);
+        r = add(R_INFO, I_CLOCK, "Audio clock");
+        if (!st.clock_ok) snprintf(r->value, sizeof r->value, "missing");
+        else fmt_khz(r->value, sizeof r->value, st.fs);
         r->vcol = st.clock_ok ? C_OK : C_MUTE;
-        add(R_INFO, H_ADCS, "ADC boards");
-        add(R_ACTION, H_SCAN, "Rescan ADC boards");
+        r = add(R_INFO, I_LOAD, "Audio load (peak)");
+        snprintf(r->value, sizeof r->value, "%u %%", h.cpu);
+        r->vcol = h.cpu > 80 ? C_WARN : C_TEXT;
+        r = add(R_INFO, I_DD, "Dolby decoder (peak)");
+        if (h.ac3_cpu) snprintf(r->value, sizeof r->value, "%u %%, %lu errors", h.ac3_cpu, (unsigned long)h.ac3_errors);
+        else snprintf(r->value, sizeof r->value, "not used yet");
+        r->vcol = h.ac3_cpu > 85 ? C_WARN : (h.ac3_cpu ? C_TEXT : C_DIM);
+        r = add(R_INFO, I_DROP, "Dropouts");
+        snprintf(r->value, sizeof r->value, "%lu", (unsigned long)h.dropouts);
+        r->vcol = h.dropouts ? C_WARN : C_OK;
+        r = add(R_INFO, I_CLIP, "Clipped samples");
+        snprintf(r->value, sizeof r->value, "%lu", (unsigned long)h.clipped);
+        r->vcol = h.clipped ? C_WARN : C_OK;
+        r = add(R_INFO, I_UP, "Running for");
+        uint32_t m = now / 60000u;
+        if (m < 60) snprintf(r->value, sizeof r->value, "%lu min", (unsigned long)m);
+        else if (m < 2880) snprintf(r->value, sizeof r->value, "%lu h %lu min", (unsigned long)(m / 60), (unsigned long)(m % 60));
+        else snprintf(r->value, sizeof r->value, "%lu days", (unsigned long)(m / 1440));
+        add(R_INFO, I_COPY, AMP_COPYRIGHT);
         break;
     }
     case S_NET: {
@@ -363,6 +409,16 @@ static void adjust(int id, int v) {
         }
         break;
     }
+    case S_DELAY:
+        // Lip-sync in 10 ms steps, speakers in 0.1 ms (3.4 cm); faster turns step further.
+        if (id == L_LIPSYNC)
+            cmd("delay lipsync %.0f", (double)clampf(mixer.lipsync_ms + 10.0f * st, 0.0f, (float)LIPSYNC_MAX_MS));
+        else if (id >= L_CH0 && id <= L_CH_LAST) {
+            int c = id - L_CH0;
+            cmd("delay %s %.1f", mixer_out_names[c],
+                (double)clampf(mixer.out.delay_ms[c] + 0.1f * st, 0.0f, (float)OUT_DELAY_MAX_MS));
+        }
+        break;
     case S_USB:
         if (id == U_REC) usb_rec = usb_rec ? 0 : 2;
         if (id == U_PLAY) usb_play = usb_play ? 0 : 2;
@@ -372,12 +428,14 @@ static void adjust(int id, int v) {
         if (id == D_BRIGHT) {
             int b = settings.lcd_brightness + v * 5;
             cmd("display brightness %d", b < 5 ? 5 : (b > 100 ? 100 : b));
-        } else if (id == D_DIM) {
-            static const uint8_t steps[] = { 0, 1, 2, 5, 10, 30, 60 };
+        } else if (id == D_DIM || id == D_BLANK || id == D_SILENT) {
+            static const uint8_t steps[] = { 0, 1, 2, 5, 10, 15, 30, 60, 120, 240 };   // 0 = OFF
+            uint8_t cur = id == D_DIM ? settings.lcd_dim_min : (id == D_BLANK ? settings.lcd_blank_min : settings.lcd_silent_min);
             int k = 0, n = (int)(sizeof steps / sizeof steps[0]);
-            for (int i = 0; i < n; i++) if (steps[i] <= settings.lcd_dim_min) k = i;
+            for (int i = 0; i < n; i++) if (steps[i] <= cur) k = i;
             k += v;
-            cmd("display dim %d", steps[k < 0 ? 0 : (k >= n ? n - 1 : k)]);
+            k = k < 0 ? 0 : (k >= n ? n - 1 : k);
+            cmd("display %s %d", id == D_DIM ? "dim" : (id == D_BLANK ? "blank" : "silent"), steps[k]);
         }
         break;
     default:
@@ -388,28 +446,43 @@ static void adjust(int id, int v) {
 static void action(int id) {
     switch (id) {
     case P_MUTE: cmd("in %d mute toggle", F->idx + 1); break;
+    case P_NAME: {
+        int idx = F->idx;
+        push(S_NAMES, idx);
+        build_rows();
+        for (int k = 0; k < nrows; k++)   // start on the current name
+            if (rows[k].id >= NM_PRESET0 && strcmp(rows[k].label, mixer.in[idx].name) == 0) F->sel = k;
+        break;
+    }
+    case NM_DEFAULT: {
+        char def[NAME_LEN];
+        mixer_default_name(F->idx, def, sizeof def);
+        cmd("in %d name %s", F->idx + 1, def);
+        pop();
+        break;
+    }
+    case NM_CUSTOM:
+        snprintf(ed_buf, sizeof ed_buf, "%s", mixer.in[F->idx].name);
+        ed_pos = 0;
+        push(S_EDIT, F->idx);
+        break;
+    case D_METERS: cmd("display meters %s", settings.lcd_meters ? "off" : "on"); break;
     case O_MUTE: cmd("out mute toggle"); break;
     case O_DRC: cmd("ac3 drc %s", mixer.ac3_drc ? "off" : "on"); break;
     case M_INPUTS: push(S_INPUTS, 0); break;
     case M_TV: push(S_TV, 0); break;
     case T_CEC: cmd("hdmi cec %s", settings.cec_enabled ? "off" : "on"); break;
-    case T_ARCEN: cmd("hdmi arc %s", settings.cec_arc ? "off" : "on"); break;
     case M_OUTPUT: push(S_OUT, 0); break;
+    case M_DELAY: push(S_DELAY, 0); break;
     case M_USB:
         usb_rec = settings.usb_rec_ch;
         usb_play = settings.usb_play_ch;
         usb_bits = settings.usb_bytes * 8;
         push(S_USB, 0);
         break;
-    case M_HW: push(S_HW, 0); break;
+    case M_INFO: push(S_INFO, 0); break;
     case M_NET: push(S_NET, 0); break;
     case M_DISP: push(S_DISP, 0); break;
-    case M_SAVE: {
-        char reply[64];
-        ui_host_exec("save", reply, sizeof reply);
-        toast(strncmp(reply, "ok", 2) == 0 ? "Settings saved" : "Save failed");
-        break;
-    }
     case U_APPLY:
         if (!usb_config_valid((uint8_t)usb_rec, (uint8_t)usb_play, (uint8_t)(usb_bits / 8))) {
             toast("Turn on playback or record");
@@ -418,9 +491,13 @@ static void action(int id) {
             toast("USB reconnecting");
         }
         break;
-    case H_SCAN: cmd("hw scan"); toast("ADC boards rescanned"); break;
     case N_WIFI: cmd("wifi %s", settings.wifi_enabled ? "off" : "on"); break;
-    default: break;
+    default:
+        if (id >= NM_PRESET0 && id < NM_PRESET0 + mixer_name_preset_count) {
+            cmd("in %d name %s", F->idx + 1, mixer_name_presets[id - NM_PRESET0]);
+            pop();
+        }
+        break;
     }
 }
 
@@ -449,17 +526,38 @@ static bool dimmed(uint32_t t) {
     return settings.lcd_dim_min && (t - last_input) > (uint32_t)settings.lcd_dim_min * 60000u;
 }
 
+// Blank (backlight off): no touch for the blank time, or no touch and no audio
+// for the silent time. Audio coming back lights it again in the second case.
+static bool blanked(uint32_t t) {
+    uint32_t idle = t - last_input;
+    if (settings.lcd_blank_min && idle > (uint32_t)settings.lcd_blank_min * 60000u) return true;
+    uint32_t q = (uint32_t)settings.lcd_silent_min * 60000u;
+    return q && idle > q && (t - last_audio) > q;
+}
+
 uint8_t ui_backlight(uint32_t t) {
+    if (blanked(t)) return 0;
     uint8_t b = settings.lcd_brightness;
     if (dimmed(t) && b > LCD_BL_DIM_PCT) b = LCD_BL_DIM_PCT;
     return b;
 }
 
+#define AUDIO_DB  (-60.0f)   // a signal above this on any input or output counts as audio
+
+static bool audio_present(void) {
+    for (int i = 0; i < (int)N_IN; i++)
+        if (mixer_in_present[i] && (control_meter_db(0, i, 0) > AUDIO_DB || control_meter_db(0, i, 1) > AUDIO_DB))
+            return true;
+    for (int p = 0; p < (int)N_DAC; p++)
+        if (control_meter_db(1, p, 0) > AUDIO_DB || control_meter_db(1, p, 1) > AUDIO_DB) return true;
+    return false;
+}
+
 void ui_event(ui_ev_t ev, int v, uint32_t t) {
     now = t;
-    bool was_dim = dimmed(t);
+    bool was_dark = dimmed(t) || blanked(t);
     last_input = t;
-    if (was_dim) return;     // the first touch only wakes the display
+    if (was_dark) return;    // the first touch only wakes the display
     if (ev == UI_LONG) ev = UI_BACK;
     int items[N_IN];
 
@@ -473,6 +571,29 @@ void ui_event(ui_ev_t ev, int v, uint32_t t) {
             push(S_MENU, 0);
         } else if (ev == UI_BACK) {
             cmd("master %s", mixer.out.mute ? "unmute" : "mute");
+        }
+        break;
+
+    case S_EDIT:
+        if (ev == UI_ROTATE) {
+            ed_pos = ((ed_pos + v) % ED_N + ED_N) % ED_N;
+        } else if (ev == UI_PRESS) {
+            size_t len = strlen(ed_buf);
+            if (ed_pos == 0) {                       // OK: save (empty = the factory name)
+                if (!len) mixer_default_name(F->idx, ed_buf, sizeof ed_buf);
+                cmd("in %d name %s", F->idx + 1, ed_buf);
+                pop();
+                pop();                               // past the name list, back to the input
+            } else if (ed_pos == 1) {                // DEL
+                if (len) ed_buf[len - 1] = 0;
+            } else if (len + 1 < sizeof ed_buf) {
+                ed_buf[len] = ed_chars[ed_pos - 2];
+                ed_buf[len + 1] = 0;
+            } else {
+                toast("Name is full");
+            }
+        } else if (ev == UI_BACK) {
+            pop();                                   // cancel
         }
         break;
 
@@ -588,7 +709,7 @@ static void draw_rows(int x, int w, const char *hint) {
         int i = F->top + k;
         row_t *r = &rows[i];
         int y = TOP + k * ROW_H;
-        bool sel = i == F->sel;
+        bool sel = i == F->sel && r->t != R_INFO;   // info rows are never highlighted
         if (sel && editing) gfx_fill(x, y, w, ROW_H - 2, C_ACC);
         else if (sel) gfx_fill(x, y, w, ROW_H - 2, C_SEL);
         uint16_t lc = sel && editing ? C_INK : (r->t == R_INFO ? C_DIM : C_TEXT);
@@ -603,14 +724,6 @@ static void draw_rows(int x, int w, const char *hint) {
         int vw = gfx_text_w(&font_md, r->value);
         gfx_text_r(&font_md, xr, y + 17, r->value, vc);
         if (sel && editing) gfx_text(&font_md, xr - vw - 14, y + 17, "<", C_INK);
-        if (F->s == S_HW && r->id == H_ADCS) {   // ADC presence boxes
-            uint8_t m = hw_adc_mask();
-            for (int n = 0; n < (int)N_ADC; n++) {
-                int bx = x + w - 8 - ((int)N_ADC - n) * 17;
-                if (m & (1u << n)) gfx_fill(bx, y + 6, 13, 11, C_OK);
-                else gfx_rect(bx, y + 6, 13, 11, 1, C_DIM);
-            }
-        }
     }
     if (nrows > visible) {   // scroll indicator
         int th = (visible * (FOOT_Y - 14 - TOP)) / nrows;
@@ -621,7 +734,7 @@ static void draw_rows(int x, int w, const char *hint) {
 }
 
 static void draw_home(void) {
-    title_bar("Pico Mixer");
+    title_bar(DEVICE_NAME);
     const mix_output_t *m = &mixer.out;
     char db[16];
     gfx_text(&font_sm, 12, 44, "Master level", C_DIM);
@@ -641,6 +754,22 @@ static void draw_home(void) {
     if (m->mute) {
         gfx_fill(12, 142, 74, 22, C_MUTE);
         gfx_text_c(&font_md, 49, 159, "MUTED", C_INK);
+    }
+    if (!settings.lcd_meters) {   // what the TV input receives, and the input labels
+        ui_status_t st;
+        ui_host_status(&st);
+        char src[64], khz[16];
+        fmt_khz(khz, sizeof khz, st.fs);
+        if (st.spdif_master) snprintf(src, sizeof src, "%s: %s, %s", mixer.in[IN_SPDIF].name, st.spdif_fmt, khz);
+        else snprintf(src, sizeof src, "%s: %s", mixer.in[IN_SPDIF].name, st.spdif_locked ? "locking" : "no signal");
+        gfx_text_fit(&font_md, 12, 176, src, GFX_W - 24, st.spdif_master ? C_TEXT : C_DIM);
+        gfx_hline(8, 188, GFX_W - 16, C_LINE);
+        for (int i = 0; i < (int)N_IN; i++) {
+            bool present = mixer_in_present[i];
+            uint16_t lc = present ? (mixer.in[i].mute ? C_MUTE : C_TEXT) : C_LINE;
+            gfx_text_c(&font_sm, 28 + i * 52, 222, in_tag(i), lc);
+        }
+        return;
     }
     // Output meters with scale: front, centre/LFE, surround pairs
     int my = 32, mh = 132;
@@ -680,7 +809,7 @@ static void draw_inputs(void) {
     int n = input_items(items);
     if (!n) {
         gfx_text(&font_md, 12, 60, "No inputs fitted", C_DIM);
-        footer("Back: K0 or hold the knob");
+        footer("BACK button or hold the knob: return");
         return;
     }
     char db[16];
@@ -693,9 +822,11 @@ static void draw_inputs(void) {
         bool live = mixer_in_present[ch];
         if (sel) gfx_fill(0, y, GFX_W, pitch - 2, C_SEL);
         gfx_text_r(&font_sm, 30, y + 22, in_tag(ch), C_DIM);
-        gfx_text_fit(&font_md, 38, y + 23, in->name, 90, live ? C_TEXT : C_DIM);
-        meter_h(134, y + 10, 104, 5, control_meter_db(0, ch, 0), in->mute);
-        meter_h(134, y + 18, 104, 5, control_meter_db(0, ch, 1), in->mute);
+        gfx_text_fit(&font_md, 38, y + 23, in->name, settings.lcd_meters ? 90 : 190, live ? C_TEXT : C_DIM);
+        if (settings.lcd_meters) {
+            meter_h(134, y + 10, 104, 5, control_meter_db(0, ch, 0), in->mute);
+            meter_h(134, y + 18, 104, 5, control_meter_db(0, ch, 1), in->mute);
+        }
         fmt_db(db, sizeof db, in->gain_db);
         gfx_text_r(&font_md, 290, y + 23, db, in->mute ? C_DIM : C_TEXT);
         if (in->mute) {
@@ -703,7 +834,7 @@ static void draw_inputs(void) {
             gfx_text_c(&font_sm, 305, y + 22, "M", C_INK);
         }
     }
-    footer("Turn: choose   Press: open   K0: back");
+    footer("Turn: choose   Press: open   Back: return");
 }
 
 static void draw_strip(void) {
@@ -711,17 +842,49 @@ static void draw_strip(void) {
     const mix_input_t *in = &mixer.in[F->idx];
     snprintf(title, sizeof title, "%.16s  (input %d)", in->name, F->idx + 1);
     title_bar(title);
-    meter_pair_v(8, TOP + 4, 10, 184, 3, 0, F->idx, in->mute);
+    if (settings.lcd_meters) meter_pair_v(8, TOP + 4, 10, 184, 3, 0, F->idx, in->mute);
     build_rows();
-    draw_rows(38, GFX_W - 40, "Press: change   K0: back");
+    draw_rows(38, GFX_W - 40, "Press: change   Back: return");
 }
 
 static void draw_out(void) {
     title_bar("Output (5.1)");
-    for (int c = 0; c < (int)N_OUT; c++)   // FL FR C LFE SL SR
+    for (int c = 0; c < (int)N_OUT && settings.lcd_meters; c++)   // FL FR C LFE SL SR
         meter_v(2 + c * 6, TOP + 4, 4, 184, control_meter_db(1, c / 2, c & 1), mixer.out.mute);
     build_rows();
-    draw_rows(38, GFX_W - 40, "Press: change   K0: back");
+    draw_rows(38, GFX_W - 40, "Press: change   Back: return");
+}
+
+// Custom name: the name so far with a cursor, and a wheel of characters.
+static void draw_edit(void) {
+    char title[32];
+    snprintf(title, sizeof title, "Name input %d", F->idx + 1);
+    title_bar(title);
+    gfx_rect(10, 46, GFX_W - 20, 44, 1, C_LINE);
+    int x = gfx_text(&font_md, 20, 76, ed_buf, C_TEXT);
+    if ((now / 500u) & 1u) gfx_fill(x + 2, 58, 2, 22, C_ACC);   // blinking cursor
+    char cnt[16];
+    snprintf(cnt, sizeof cnt, "%u/%u", (unsigned)strlen(ed_buf), (unsigned)(NAME_LEN - 1));
+    gfx_text_r(&font_sm, GFX_W - 12, 108, cnt, C_DIM);
+    // Wheel: seven items, the chosen one in the middle.
+    for (int k = -3; k <= 3; k++) {
+        int i = ((ed_pos + k) % ED_N + ED_N) % ED_N;
+        char t[4];
+        const char *lbl = t;
+        if (i == 0) lbl = "OK";
+        else if (i == 1) lbl = "DEL";
+        else if (ed_chars[i - 2] == ' ') lbl = "SPC";
+        else { t[0] = ed_chars[i - 2]; t[1] = 0; }
+        int cx = GFX_W / 2 + k * 44;
+        if (k == 0) {
+            gfx_fill(cx - 21, 134, 42, 40, C_ACC);
+            gfx_text_c(&font_md, cx, 162, lbl, C_INK);
+        } else {
+            gfx_text_c(&font_md, cx, 162, lbl, i < 2 ? C_OK : (k == -1 || k == 1 ? C_TEXT : C_DIM));
+        }
+    }
+    footer(ed_pos == 0 ? "Press: save   Back: cancel" : (ed_pos == 1 ? "Press: delete   Back: cancel"
+                                                                     : "Turn: choose   Press: add   Back: cancel"));
 }
 
 static void draw_toast(void) {
@@ -742,20 +905,24 @@ static void row_screen(const char *title, const char *hint) {
 
 void ui_render(uint32_t t) {
     now = t;
-    if (sp > 0 && !editing && (now - last_input) > IDLE_MS) sp = 0;
+    if (audio_present()) last_audio = now;
+    if (sp > 0 && !editing && F->s != S_EDIT && (now - last_input) > IDLE_MS) sp = 0;
     gfx_noclip();
     gfx_fill(0, 0, GFX_W, GFX_H, C_BG);
     switch (F->s) {
     case S_HOME: draw_home(); break;
-    case S_MENU: row_screen("Menu", "Turn: choose   Press: open   K0: back"); break;
+    case S_MENU: row_screen("Menu", "Turn: choose   Press: open   Back: return"); break;
     case S_INPUTS: draw_inputs(); break;
     case S_STRIP: draw_strip(); break;
     case S_OUT: draw_out(); break;
-    case S_TV: row_screen("S/PDIF & TV", "Press: change   K0: back"); break;
-    case S_USB: row_screen("USB audio (stereo)", "Press: change   K0: back"); break;
-    case S_HW: row_screen("Hardware", "Press: change   K0: back"); break;
-    case S_DISP: row_screen("Display", "Press: change   K0: back"); break;
+    case S_DELAY: row_screen("Delay", "Press: change   Back: return"); break;
+    case S_TV: row_screen("S/PDIF & TV", "Press: change   Back: return"); break;
+    case S_USB: row_screen("USB audio (stereo)", "Press: change   Back: return"); break;
+    case S_INFO: row_screen("Info", "Back: return"); break;
+    case S_DISP: row_screen("Display", "Press: change   Back: return"); break;
     case S_NET: row_screen("Network", "Set name and password on the web page"); break;
+    case S_NAMES: row_screen("Name", "Turn: choose   Press: use   Back: return"); break;
+    case S_EDIT: draw_edit(); break;
     }
     draw_toast();
 }

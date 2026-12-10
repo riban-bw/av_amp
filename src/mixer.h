@@ -1,6 +1,6 @@
 // Mixer model (core 0): user-facing parameters -> engine targets.
 //
-// N_IN stereo inputs (In 1-4 from the ADCs, USB, S/PDIF) summed into the front
+// N_IN stereo inputs (S/PDIF, Line 1-n from the ADCs, USB) summed into the front
 // pair of a 5.1 output with a master level, mute and output limit; a Dolby
 // Digital stream on S/PDIF feeds all six outputs. Each output has a trim
 // (speaker level). There is no pan, balance, bus or routing.
@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include "board_config.h"
 
-#define NAME_LEN        12      // including terminator
+#define NAME_LEN        16      // including terminator
 #define GAIN_MIN_DB     (-80.0f) // at or below this = silence
 #define IN_GAIN_MAX_DB  24.0f
 #define OUT_GAIN_MAX_DB 12.0f
@@ -30,12 +30,14 @@ typedef struct {
     bool mute;
     float limit_db;             // DAC ceiling in dBFS (LIMIT_MIN_DB..0); 0 = no limit
     float trim_db[N_OUT];       // per output (OUT_FL..OUT_SR), TRIM_MIN_DB..TRIM_MAX_DB
+    float delay_ms[N_OUT];      // per output (speaker distance), 0..OUT_DELAY_MAX_MS
 } mix_output_t;
 
 typedef struct {
-    mix_input_t in[N_IN];       // In 1-4, USB (input 5), S/PDIF (input 6)
+    mix_input_t in[N_IN];       // S/PDIF (input 1), Line 1..N_ADC, USB (last)
     mix_output_t out;
     bool ac3_drc;               // Dolby Digital: apply the stream's dynamic range control
+    float lipsync_ms;           // S/PDIF input delay (picture catch-up), 0..LIPSYNC_MAX_MS
 } mixer_state_t;
 
 extern const char *const mixer_out_names[N_OUT];   // "fl", "fr", "c", "lfe", "sl", "sr"
@@ -46,7 +48,7 @@ extern mixer_state_t mixer;
 // Clock switch in progress (spdif.c): the output is held silent.
 extern bool mixer_clock_mute;
 
-// Presence, filled in by hw.c: detected ADC boards; USB while playback is enabled;
+// Presence, filled in by hw.c: the ADCs (a build setting); USB while playback is enabled;
 // S/PDIF while the DIR9001 is locked and is the clock master.
 extern bool mixer_in_present[N_IN];
 
@@ -58,8 +60,18 @@ void mixer_apply(void);
 float mixer_db_to_lin(float db);
 float mixer_clamp(float v, float lo, float hi);
 
-// Input number as used by commands: 1-4 for the ADCs, 5 (or "usb"), 6 (or "spdif"). -1 if invalid.
+// Input number as used by commands: 1 (or "spdif"), 2.. the lines, last (or "usb"). -1 if invalid.
 int mixer_input_parse(const char *s);
 
 // Output channel by name (fl, fr, c, lfe, sl, sr) or number 1-6; -1 if invalid.
 int mixer_output_parse(const char *s);
+
+// Factory name of input i ("TV", "Line 1", "USB").
+void mixer_default_name(int i, char *buf, size_t cap);
+
+// Common hi-fi and AV source names offered when naming an input.
+extern const char *const mixer_name_presets[];
+extern const int mixer_name_preset_count;
+
+// Sample rate the clocks run at (spdif.c, on every change): delays are converted at it.
+void mixer_set_fs(uint32_t fs);

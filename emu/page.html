@@ -4,8 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pico Mixer front panel emulator</title>
-<meta name="claude:search" content="An interactive emulator of an audio mixer's front panel: a 320 by 240 display with a rotary encoder and back key, running the real menu firmware in the browser. Turn the knob and press to set levels, speaker trims and settings, toggle simulated hardware such as a Dolby Digital 5.1 source or the USB sample rate, and type commands into a console. Also called a device simulator or UI prototype.">
+<title>riban AV Amp front panel emulator</title>
+<meta name="claude:search" content="An interactive emulator of the riban AV Amp's front panel (an audio-video amplifier): a 320 by 240 display with a rotary encoder and BACK button, running the real menu firmware in the browser. Turn the knob and press to set levels, speaker trims and settings, toggle simulated hardware such as a Dolby Digital 5.1 source or the USB sample rate, and type commands into a console. Also called a device simulator or UI prototype.">
 <style>
   :root {
     --bg: #eceae4; --ink: #1d1f22; --dim: #62666d; --line: #cfccc3; --card: #f7f6f2;
@@ -53,8 +53,6 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
   .card h2 { font-size: 14px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
   .row { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; font-size: 14px; }
-  .adcs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0 8px; }
-  .adcs label { display: flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--dim); gap: 2px; }
   .log { font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; background: #15171a; color: #cfd6dc; border-radius: 6px;
          padding: 8px 10px; height: 196px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
   .log .cmd { color: #8fc3ff; }
@@ -68,7 +66,7 @@
 </head>
 <body>
 <main>
-  <h1>Pico Mixer front panel</h1>
+  <h1>riban AV Amp front panel</h1>
   <p class="lede">A working emulator of the 2.4-inch ST7789 display and EC11 encoder module. The screen is drawn by the
     firmware's own menu code, compiled to WebAssembly, and every change it makes goes through the same command
     language as the web page, Bluetooth and the USB console. Audio is simulated.</p>
@@ -95,8 +93,8 @@
               <span class="silk">Encoder · push</span>
             </div>
             <div class="knob-area">
-              <button class="key" id="k0" aria-label="K0 key (back)"></button>
-              <span class="silk">K0 · back</span>
+              <button class="key" id="k0" aria-label="BACK button"></button>
+              <span class="silk">BACK</span>
             </div>
           </div>
         </div>
@@ -104,19 +102,20 @@
         <div><b>Encoder</b>Drag the knob around, or scroll over it or the screen. Click to press. Hold for 0.6 s to go back
           (the fallback if the module only has one switch).</div>
         <div><b>Keyboard</b>Click the screen, then <kbd>←</kbd> <kbd>→</kbd> or <kbd>↑</kbd> <kbd>↓</kbd> to turn,
-          <kbd>Enter</kbd> or <kbd>Space</kbd> to press, <kbd>Esc</kbd> or <kbd>Backspace</kbd> for K0. Hold
+          <kbd>Enter</kbd> or <kbd>Space</kbd> to press, <kbd>Esc</kbd> or <kbd>Backspace</kbd> for the BACK button. Hold
           <kbd>Shift</kbd> to turn fast.</div>
-        <div><b>Screens</b>Home turns the master level; K0 mutes it. Press for the menu: the stereo inputs (In 1-4, USB,
-          S/PDIF: gain, mute), the 5.1 output (level, mute, limit, a trim per speaker, Dolby compression), S/PDIF &amp; TV
-          (sample rate, format such as Dolby 3/2.1, clock master, HDMI control), USB audio, hardware, network and display. The backlight dims when
-          idle (try <code>display dim 1</code>); the first touch only wakes it.</div>
+        <div><b>Screens</b>Home turns the master level; BACK mutes it. Press for the menu: the stereo inputs (S/PDIF first, Line 1-4, USB;
+          S/PDIF: gain, mute), the 5.1 output (level, mute, limit, a trim per speaker, Dolby compression), delay (lip-sync for Dolby Digital, one per speaker), S/PDIF &amp; TV
+          (sample rate, format such as Dolby 3/2.1, clock master, HDMI control), USB audio, network, display and info (version, health). The backlight dims when
+          idle and can blank when idle or when idle and silent (try <code>display dim 1</code>,
+          <code>display blank 2</code>, or turn the signals off with <code>display silent 1</code>); the first touch only
+          wakes it. Inputs can be named from a list of common sources or dialled in letter by letter.</div>
       </div>
 
     <aside>
       <div class="card">
         <h2>Simulated hardware</h2>
-        <div class="row" style="padding-bottom:0">PCM1808 boards fitted</div>
-        <div class="adcs" id="adcs"></div>
+        <div class="row">PCM1808 boards: 4 (a build setting, AMP_ADCS)</div>
         <div class="row"><label for="s7">Pico 2 W (WiFi + Bluetooth)</label><input type="checkbox" id="s7" data-k="7"></div>
         <div class="row"><label for="s1">Audio clock running</label><input type="checkbox" id="s1" data-k="1"></div>
         <div class="row"><label for="s2">USB connected</label><input type="checkbox" id="s2" data-k="2"></div>
@@ -209,7 +208,7 @@ function frame() {
   }
   ctx.putImageData(img, 0, 0);
   const bl = ex.emu_backlight(now());
-  if (bl !== lastBl) { lastBl = bl; cv.style.filter = `brightness(${(0.1 + 0.9 * bl / 100).toFixed(3)})`; }
+  if (bl !== lastBl) { lastBl = bl; cv.style.filter = `brightness(${bl ? (0.1 + 0.9 * bl / 100).toFixed(3) : '0.04'})`; }
   checkLong();
   requestAnimationFrame(frame);
 }
@@ -280,7 +279,7 @@ function onWheel(e) {
 knob.addEventListener('wheel', onWheel, { passive: false });
 cv.addEventListener('wheel', onWheel, { passive: false });
 
-// ---- K0 ----
+// ---- BACK button ----
 const k0 = document.getElementById('k0');
 k0.addEventListener('click', () => ev(UI_BACK));
 
@@ -309,21 +308,6 @@ cv.addEventListener('pointerdown', () => cv.focus());
 
 // ---- simulated hardware ----
 function setupHardware() {
-  const adcs = document.getElementById('adcs');
-  for (let n = 0; n < 4; n++) {
-    const l = document.createElement('label');
-    const c = document.createElement('input');
-    c.type = 'checkbox';
-    c.checked = (ex.emu_get(0) >> n) & 1;
-    c.setAttribute('aria-label', `ADC board ${n + 1}`);
-    c.addEventListener('change', () => {
-      let m = 0;
-      adcs.querySelectorAll('input').forEach((x, i) => { if (x.checked) m |= 1 << i; });
-      ex.emu_set(0, m);
-    });
-    l.append(c, `${n + 1}`);
-    adcs.appendChild(l);
-  }
   document.querySelectorAll('input[data-k]').forEach(c => {
     const k = +c.dataset.k;
     c.checked = !!ex.emu_get(k);

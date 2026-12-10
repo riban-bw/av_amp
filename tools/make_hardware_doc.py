@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Pico Mixer hardware document (wiring diagrams + BOM).
+"""Generate the riban AV Amp hardware document (wiring diagrams + BOM).
 
 Writes docs/hardware/index.html (self-contained page with inline SVG) and
 docs/hardware/bom.csv from the data in this file, so drawings, pinout tables
@@ -69,16 +69,16 @@ AUDIO = [
 MISC = [  # connector, pin, signal, connection
     ("J11 power in", 1, "+24V", "DC jack centre pin (screw terminal, 18 AWG)"),
     ("J11 power in", 2, "GND", "DC jack sleeve"),
-    ("J15 amp power", 1, "+24V", "amplifier A2 power terminal +"),
-    ("J15 amp power", 2, "GND", "amplifier A2 power terminal −"),
-    ("J16 amp output", 1, "L+", "A2 left +  → K1 pole 1 → J17.1"),
-    ("J16 amp output", 2, "L−", "A2 left −  → J17.2 (never to GND)"),
-    ("J16 amp output", 3, "R+", "A2 right + → K1 pole 2 → J17.3"),
-    ("J16 amp output", 4, "R−", "A2 right − → J17.4 (never to GND)"),
-    ("J17 speakers", 1, "L+", "left speaker binding post, red"),
-    ("J17 speakers", 2, "L−", "left speaker binding post, black"),
-    ("J17 speakers", 3, "R+", "right speaker binding post, red"),
-    ("J17 speakers", 4, "R−", "right speaker binding post, black"),
+    ("J15 amp power", 1, "+24V", "A2 (front) VCC"),
+    ("J15 amp power", 2, "GND", "A2 GND (the one beside VCC)"),
+    ("J25 amp power", 1, "+24V", "A3 (centre, LFE) VCC"),
+    ("J25 amp power", 2, "GND", "A3 GND"),
+    ("J26 amp power", 1, "+24V", "A4 (surround) VCC"),
+    ("J26 amp power", 2, "GND", "A4 GND"),
+    ("J16 amp mute", 1, "AMP_MUTE", "A2 CS (the TPA3116D2's MUTE: high = outputs off, low = play)"),
+    ("J16 amp mute", 2, "AMP_MUTE", "A3 CS"),
+    ("J16 amp mute", 3, "AMP_MUTE", "A4 CS"),
+    ("J16 amp mute", 4, "GND", "spare; the amplifiers share GND through their power leads"),
     ("J12 IR", 1, "OUT", "Pico GP20 (TSOP38238 pin 1)"),
     ("J12 IR", 2, "GND", "TSOP38238 pin 2"),
     ("J12 IR", 3, "VS", "3V3_IR: Pico 3V3 through R2 100 Ω, C12 4.7 µF to GND"),
@@ -117,16 +117,16 @@ PANEL = [  # J14 pin, module pin, main-board connection
     (9, "A", "Pico GP0, R4 10 kΩ to 3V3_A, C14 10 nF to GND"),
     (10, "B", "Pico GP1, R5 10 kΩ to 3V3_A, C15 10 nF to GND"),
     (11, "PUSH", "Encoder push (select): R6 10 kΩ to the KEYS node (Pico GP28)"),
-    (12, "KO", "Back key: R7 33 kΩ to the KEYS node (Pico GP28)"),
+    (12, "BACK", "Back key: R7 33 kΩ to the KEYS node (Pico GP28)"),
 ]
 
 BOM = [  # group, ref, qty, description, example part, notes
     ("Modules", "A1", 1, "Raspberry Pi Pico 2 W, or Pico 2 without wireless", "Raspberry Pi Pico 2 W / Pico 2", "Plugs into two 1×20 sockets on the main board. A plain Pico 2 needs the pico2 firmware build and has no WiFi, Bluetooth or web page"),
     ("Modules", "M1–M4", 4, "PCM1808 stereo ADC module", "PCM1808 breakout (6-pin data, 6-pin config, 3-pin audio)", "All slaves (MD1 = MD0 = GND): SCKI, BCK and LRCK come through U5 from the Pico or M7"),
-    ("Modules", "M5, M10, M11", 3, "PCM5102A stereo DAC module", "PCM5102A breakout (6-pin data, 6-pin config, 3-pin audio)", "M5 front L/R (also feeds the amplifier), M10 centre/LFE, M11 surround L/R. Clear any solder bridge that fixes FMT, XSMT, DEMP or FLT"),
-    ("Modules", "A2", 1, "TPA3118 stereo class-D amplifier board, 2 × 30 W, 12–24 V", "TPA3118D2 2 × 30 W board", "Fed from the front output sockets, in parallel with the line output. Set its gain to 20 dB if it has a gain jumper"),
-    ("Modules", "PS2", 1, "Buck converter module, adjustable, 3 A", "LM2596 adjustable module", "24 V → 5.15 V for the mixer; set the voltage before connecting"),
-    ("Modules", "M6", 1, "2.4 in 320 × 240 TFT (ST7789, SPI) with EC11 rotary encoder and key", "2.4 in TFT + EC11 combination module, 12-pin 0.1 in header", "Front panel: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, KO"),
+    ("Modules", "M5, M10, M11", 3, "PCM5102A stereo DAC module", "PCM5102A breakout (6-pin data, 6-pin config, 3-pin audio)", "M5 front L/R, M10 centre/LFE, M11 surround L/R; each also feeds an amplifier. Clear any solder bridge that fixes FMT, XSMT, DEMP or FLT"),
+    ("Modules", "A2, A3, A4", 3, "TPA3116D2 stereo class-D amplifier module, 2 × 50 W, 12–24 V, with a CS (shutdown) pin", "TPA3116D2 board, pins In-L, GND, In-R, SPL−, SPL+, SPR−, SPR+, VCC, GND, CS", "A2 front, A3 centre (left) and LFE (right), A4 surround. Each fed from its DAC's output sockets, in parallel with the line output. Set the gain to 20 dB if there is a jumper"),
+    ("Modules", "PS2", 1, "Buck converter module, adjustable, 3 A", "LM2596 adjustable module", "24 V → 5.15 V for the main board and modules; set the voltage before connecting"),
+    ("Modules", "M6", 1, "2.4 in 320 × 240 TFT (ST7789, SPI) with EC11 rotary encoder and key", "2.4 in TFT + EC11 combination module, 12-pin 0.1 in header", "Front panel: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, BACK"),
     ("Modules", "M7", 1, "S/PDIF receiver module, DIR9001, optical and coax inputs, I²S output with SCKO, BCKO, LRCKO, DATA and ERROR", "DIR9001 'SPDIF to I2S' receiver board (TOSLINK + RCA)", "Input 6 and, while locked, the clock master. Set SCKO to 256 fs and the format to 24-bit I²S (PSCK and FMT straps). 3.3 V logic. Its sockets face the rear panel"),
     ("Modules", "M8", 1, "I²C level shifter, 2 channels or more, BSS138", "4-channel BSS138 bidirectional level-shifter module", "HDMI DDC: HV side to +5V_HDMI, LV side to 3V3_A"),
     ("Modules", "M9", 1, "HDMI type A socket breakout, pins to 0.1 in header or screw terminals", "HDMI female breakout board (19 pins)", "Rear panel. Only pins 2, 5, 8, 11, 13–19 and the shell are used"),
@@ -136,13 +136,11 @@ BOM = [  # group, ref, qty, description, example part, notes
     ("Main board: ICs", "Q1", 1, "PNP transistor, 200 mA, TO-92", "2N3906", "Backlight switch, PWM from GP21"),
     ("Main board: ICs", "D1", 1, "Schottky diode, 1 A", "1N5819", "+5V → Pico VSYS, so USB and the supply can both be connected"),
     ("Main board: ICs", "D2", 1, "Small-signal diode", "1N4148", "Discharges C17 at power-off so the DACs mute before the supply falls"),
-    ("Main board: ICs", "F1", 1, "Fuse 5 A slow-blow, 5 × 20 mm, with PCB fuse clips or a panel holder", "", "In the +24V input"),
+    ("Main board: ICs", "F1", 1, "Fuse 10 A slow-blow, 5 × 20 mm, with PCB fuse clips or a panel holder rated 10 A", "", "In the +24V input"),
     ("Main board: ICs", "F2", 1, "Resettable fuse (PPTC), 1.0–1.1 A hold, radial", "Bourns MF-R110 or RXEF100 (1.0 A hold, 2.0 A trip)", "+5V rail after PS2. Order by hold current: check the RXEF marking reads 100, not 050 or 200"),
-    ("Main board: ICs", "U4", 1, "Dual comparator, LM393, DIP-8", "TI LM393P", "Speaker relay timer and supply monitor"),
-    ("Main board: ICs", "Q2", 1, "NPN transistor, 500 mA, TO-92", "BC337", "Relay driver"),
+    ("Main board: ICs", "U4", 1, "Dual comparator, LM393, DIP-8", "TI LM393P", "Amplifier mute: power-up delay and supply monitor"),
     ("Main board: ICs", "D3", 1, "Zener diode 5.1 V, 500 mW", "BZX79-C5V1", "U4 reference"),
-    ("Main board: ICs", "D4", 1, "Small-signal diode", "1N4148", "Relay coil flyback"),
-    ("Main board: ICs", "K1", 1, "Relay DPDT, 24 V coil, contacts ≥ 5 A", "Omron G2RL-2 DC24", "Speaker outputs; closes about 1 s after power-up"),
+    ("Main board: ICs", "Q2", 1, "NPN transistor, TO-92", "BC547", "Inverts READY into AMP_MUTE"),
     ("Main board: ICs", "D5, D6", 2, "Schottky diode, small signal", "BAT85", "D5: CEC pull-up (no load on the bus when off). D6: +5V to HDMI pin 18"),
     ("Main board: ICs", "F3", 1, "Resettable fuse (PPTC), 0.1 A hold, radial", "Bourns MF-R010", "HDMI +5V (the spec allows up to 0.5 A)"),
     ("Main board: passives", "RN1–RN4", 4, "Resistor network, 4 × 47 Ω isolated, SIP-8", "Bourns 4308R-102-470", "Series termination on every buffered clock output"),
@@ -150,15 +148,17 @@ BOM = [  # group, ref, qty, description, example part, notes
     ("Main board: passives", "R2", 1, "Resistor 100 Ω, 1/4 W", "", "IR receiver supply filter"),
     ("Main board: passives", "R3–R6, R8, R12", 6, "Resistor 10 kΩ, 1/4 W", "", "Display reset, encoder pull-ups, PUSH ladder leg, KEYS pull-up, Q1 base-emitter"),
     ("Main board: passives", "R14", 1, "Resistor 100 kΩ, 1/4 W", "", "Supply monitor divider"),
-    ("Main board: passives", "R15", 1, "Resistor 33 kΩ, 1/4 W", "", "Supply monitor divider"),
-    ("Main board: passives", "R16, R18", 2, "Resistor 1 MΩ, 1/4 W", "", "Supply monitor hysteresis; relay delay"),
-    ("Main board: passives", "R17, R20", 2, "Resistor 10 kΩ, 1/4 W", "", "Zener feed; comparator output pull-up"),
-    ("Main board: passives", "R19", 1, "Resistor 330 kΩ, 1/4 W", "", "Relay delay"),
+    ("Main board: passives", "R15", 1, "Resistor 36 kΩ, 1/4 W", "", "Supply monitor divider"),
+    ("Main board: passives", "R16", 1, "Resistor 240 kΩ, 1/4 W", "", "Supply monitor hysteresis (≈ 2 V)"),
+    ("Main board: passives", "R18", 1, "Resistor 1 MΩ, 1/4 W", "", "Amplifier enable delay"),
+    ("Main board: passives", "R17, R20", 2, "Resistor 10 kΩ, 1/4 W", "", "Zener feed; READY pull-up to +5V"),
     ("Main board: passives", "R21", 1, "Resistor 22 kΩ, 1/4 W", "", "Q2 base"),
+    ("Main board: passives", "R42", 1, "Resistor 2.2 kΩ, 1/4 W", "", "AMP_MUTE pull-up to +5V (strong enough to beat a pull-down on the modules)"),
+    ("Main board: passives", "R19", 1, "Resistor 330 kΩ, 1/4 W", "", "Amplifier enable delay"),
     ("Main board: passives", "R11, R13", 2, "Resistor 1 kΩ, 1/4 W", "", "Q1 base; BLK pull-down (overrides any pull-up on the module)"),
     ("Main board: passives", "R22–R25", 4, "Resistor 33 Ω, 1/4 W", "", "Series termination on the Pico's outputs: DAC 1 data (GP8), SCKI (GP9), BCK (GP14), LRCK (GP15)"),
     ("Main board: passives", "R40, R41", 2, "Resistor 33 Ω, 1/4 W", "", "Series termination on DAC 2 data (GP17) and DAC 3 data (GP12)"),
-    ("Main board: passives", "R7", 1, "Resistor 33 kΩ, 1/4 W", "", "KO ladder leg"),
+    ("Main board: passives", "R7", 1, "Resistor 33 kΩ, 1/4 W", "", "BACK ladder leg"),
     ("Main board: passives", "R9, R10", 2, "Resistor 33 Ω, 1/4 W", "", "Series termination on display SCK and data"),
     ("Main board: passives", "C1", 1, "Capacitor 470 µF 10 V, electrolytic", "", "+5V bulk"),
     ("Main board: passives", "C2, C3", 2, "Capacitor 10 µF 16 V, electrolytic", "", "U1 input and output (LD1117 needs ≥ 10 µF on the output)"),
@@ -170,7 +170,7 @@ BOM = [  # group, ref, qty, description, example part, notes
     ("Main board: passives", "C16", 1, "Capacitor 100 nF, ceramic", "", "KEYS node filter"),
     ("Main board: passives", "C17", 1, "Capacitor 1 µF, ceramic", "", "XSMT power-on delay"),
     ("Main board: passives", "C18, C20", 2, "Capacitor 100 nF, ceramic", "", "Supply monitor filter; U4 decoupling"),
-    ("Main board: passives", "C19", 1, "Capacitor 2.2 µF, ceramic or film", "", "Relay delay (about 1 s)"),
+    ("Main board: passives", "C19", 1, "Capacitor 2.2 µF, ceramic or film", "", "Amplifier enable delay (about 1 s)"),
     ("Main board: passives", "C21", 1, "Capacitor 470 µF 35 V, electrolytic", "", "+24V bulk"),
     ("Main board: passives", "L1", 1, "Inductor 22 µH, 2 A, radial", "", "Filters PS2's switching ripple off the +5V rail"),
     ("Main board: passives", "R26", 1, "Resistor 27 kΩ, 1/4 W", "", "CEC pull-up (the CEC specification value)"),
@@ -181,8 +181,9 @@ BOM = [  # group, ref, qty, description, example part, notes
     ("Main board: passives", "C22", 1, "Capacitor 100 nF, ceramic", "", "U5 decoupling"),
     ("Main board: passives", "C23", 1, "Capacitor 100 nF, ceramic (C0G or X7R)", "", "ARC coupling to the ARC OUT socket"),
     ("Main board: connectors", "J1–J10, J21–J24", 14, "JST XH 6-pin header, vertical", "JST B6B-XH-A", "J1–J4 ADC data, J5–J8 ADC config, J9/J10 DAC 1 data/config, J21/J22 DAC 2, J23/J24 DAC 3"),
-    ("Main board: connectors", "J11, J15", 2, "Screw terminal 2-way, 5.08 mm, 10 A", "", "24 V in; amplifier power"),
-    ("Main board: connectors", "J16, J17", 2, "Screw terminal 4-way, 5.08 mm, 10 A", "", "Amplifier outputs in; speakers out"),
+    ("Main board: connectors", "J11", 1, "Screw terminal 2-way, 5.08 mm, 15 A", "", "24 V in (up to ≈ 9 A)"),
+    ("Main board: connectors", "J15, J25, J26", 3, "Screw terminal 2-way, 5.08 mm, 10 A", "", "Power to amplifiers A2, A3, A4"),
+    ("Main board: connectors", "J16", 1, "JST XH 4-pin header, vertical", "JST B4B-XH-A", "Amplifier enable (CS) to A2–A4"),
     ("Main board: connectors", "J12", 1, "JST XH 3-pin header, vertical", "JST B3B-XH-A", "IR receiver"),
     ("Main board: connectors", "J14", 1, "JST XH 12-pin header, vertical", "JST B12B-XH-A", "Front-panel display and encoder"),
     ("Main board: connectors", "J18, J19", 2, "JST XH 8-pin header, vertical", "JST B8B-XH-A", "S/PDIF receiver M7; HDMI (to M9)"),
@@ -201,19 +202,19 @@ BOM = [  # group, ref, qty, description, example part, notes
     ("Cables and panel", "W24", 1, "Screened lead, JST XH 2-way housing, 20 cm", "", "J20 to the ARC OUT RCA socket: core to the tip, screen to the sleeve"),
     ("Cables and panel", "", 1, "RCA to RCA coax lead (75 Ω digital), 20–30 cm", "", "Patch: ARC OUT to M7's coax input, to play the TV's sound"),
     ("Cables and panel", "W16", 1, "JST XH 3-way lead, one housing, 20 cm", "", "Wired to the IR receiver"),
-    ("Cables and panel", "W17", 1, "2-core lead, 18 AWG (0.75 mm²)", "", "DC jack to J11"),
-    ("Cables and panel", "W19", 1, "2-core lead, 18 AWG", "", "J15 to the amplifier's power terminals"),
-    ("Cables and panel", "W20", 1, "4-core lead, 18 AWG", "", "Amplifier speaker terminals to J16"),
-    ("Cables and panel", "W21", 1, "Audio lead, 3-core screened or twisted, to the amplifier's input connector", "", "Soldered to the front output RCA sockets' tags (L tip, R tip, sleeve) and run to A2's input"),
-    ("Cables and panel", "", 4, "Speaker binding post (2 red, 2 black)", "", "Wired from J17 with 18 AWG"),
+    ("Cables and panel", "W17", 1, "2-core lead, 14 AWG (2.5 mm²)", "", "Power socket J13 to J11; carries up to ≈ 9 A"),
+    ("Cables and panel", "W19", 3, "2-core lead, 18 AWG", "", "J15, J25, J26 to the VCC and GND pins of A2, A3, A4"),
+    ("Cables and panel", "W20", 1, "JST XH 4-way housing with three single leads, 26 AWG", "", "J16 to the CS pins of A2, A3, A4 (Dupont housings at the module ends)"),
+    ("Cables and panel", "W21, W31, W32", 3, "Audio lead, 3-core screened or twisted", "", "From the back of each DAC's RCA output sockets (L tip, R tip, sleeve) to In-L, In-R, GND of its amplifier: front → A2, centre/LFE → A3, surround → A4"),
+    ("Cables and panel", "", 12, "Speaker binding post (6 red, 6 black)", "", "Wired straight from each amplifier's SPL+/SPL−/SPR+/SPR− terminals with 18 AWG"),
     ("Cables and panel", "W18", 1, "JST XH 12-way cable, housings both ends, same side, 20 cm", "", "Main board J14 to the front-panel module"),
     ("Cables and panel", "", 7, "RCA panel socket, insulated from the panel, white", "", "In 1–4 left; outputs front L, centre, surround L"),
     ("Cables and panel", "", 7, "RCA panel socket, insulated from the panel, red", "", "In 1–4 right; outputs front R, LFE, surround R"),
     ("Cables and panel", "", 1, "RCA panel socket, insulated from the panel, black", "", "ARC OUT"),
     ("Cables and panel", "", 1, "HDMI cable", "", "To the TV's HDMI input marked ARC (or eARC)"),
-    ("Cables and panel", "J13", 1, "DC power jack, panel, 5.5 × 2.5 mm, rated 5 A", "", ""),
+    ("Cables and panel", "J13", 1, "Power socket, panel, 4-pin KPPX (power DIN), rated ≥ 10 A", "", "Matches PS1's plug: pins 1, 2 GND; 3, 4 +24V (check the supply's label)"),
     ("Cables and panel", "IR1", 1, "IR receiver, 38 kHz", "Vishay TSOP38238", "Front panel"),
-    ("Power", "PS1", 1, "Power supply 24 V 4 A (96 W) or more, 5.5 × 2.5 mm plug, centre positive", "", "Mixer ≈ 0.2 A; amplifier up to ≈ 2.9 A"),
+    ("Power", "PS1", 1, "Power supply 24 V 9.2 A (220 W), 4-pin KPPX plug", "Mean Well GST220A24-R7B", "Main board ≈ 0.2 A; three amplifier modules up to ≈ 8.6 A at full continuous power"),
 ]
 
 POWER = [  # load, rail, current mA (estimate)
@@ -226,15 +227,16 @@ POWER = [  # load, rail, current mA (estimate)
     ("M7 DIR9001 receiver", "+5V", 40),
     ("HDMI +5V to the TV, U5, M8", "+5V", 15),
 ]
-AMP_MA = 2850      # 2 × 30 W sine into 8 Ω, ≈ 88 % efficient, at 24 V
-RELAY_MA = 25      # K1 coil, U4, references
+AMP_MA = 2850      # per amplifier: 2 × 30 W sine into 8 Ω (≈ the 24 V clipping point), ≈ 88 % efficient
+N_AMPS = 3
+AMP_CTL_MA = 5     # U4, references, READY and AMP_MUTE pull-ups
 BUCK_EFF = 0.85
 
 
 def supply_ma():
     five = sum(m for _, _, m in POWER)
     mixer24 = int(round(five * 5.15 / 24 / BUCK_EFF / 5.0) * 5)
-    return five, mixer24, mixer24 + AMP_MA + RELAY_MA
+    return five, mixer24, mixer24 + N_AMPS * AMP_MA + AMP_CTL_MA
 
 
 # ---------------------------------------------------------------------------
@@ -321,7 +323,7 @@ def fig_overview():
     s = Svg(1240, 640, "Four PCM1808 modules on the left and three PCM5102A modules on the right (front, "
             "centre and LFE, surround) each connect to the main board with a data cable and a config cable; audio "
             "leads go to RCA sockets. The clocks come from the Pico, or from the DIR9001 S/PDIF receiver M7 while it "
-            "has a signal. The front DAC also feeds the speaker amplifier. An HDMI socket and an ARC output socket "
+            "has a signal. Each DAC also feeds a speaker amplifier. An HDMI socket and an ARC output socket "
             "connect to the main board.", 1000)
     rows = [110 + i * 90 for i in range(4)]
     s.text(80, 44, "RCA inputs", "middle", "hd")
@@ -397,16 +399,20 @@ def fig_overview():
         s.circle(1162, y + 14, 3, "dot")
         s.text(1182, y - 10, l, "start", "sm")
         s.text(1182, y + 18, r, "start", "sm")
-    # amplifier, fed from the front output sockets in parallel
-    y = rows[0]
+    # amplifiers, each fed from its DAC's output sockets in parallel
     ya = 380
-    s.poly([(1128, y + 14), (1128, y + 34), (1230, y + 34), (1230, ya - 44), (1140, ya - 44), (1140, ya - 28)], "w")
-    s.text(1222, y + 60, "W21", "end", "sm")
-    s.rect(1060, ya - 28, 160, 56, "mod", 4)
-    s.text(1072, ya - 6, "A2  TPA3118", "start", "b")
-    s.text(1072, ya + 13, "2 × 30 W, front pair", "start", "sm")
+    for k in range(3):
+        y = rows[k]
+        s.poly([(1128, y + 14), (1128, y + 34), (1230, y + 34)], "w")
+        s.dot(1230, y + 34) if k else None
+    s.line(1230, rows[0] + 34, 1230, ya - 44, "w")
+    s.poly([(1230, ya - 44), (1140, ya - 44), (1140, ya - 28)], "w")
+    s.text(1132, ya - 40, "W21, W31, W32", "end", "sm")
+    s.rect(1060, ya - 28, 165, 56, "mod", 4)
+    s.text(1070, ya - 6, "A2–A4  TPA3116D2", "start", "b")
+    s.text(1070, ya + 13, "3 × 2 × 50 W · CS ← J16", "start", "sm")
     s.line(1140, ya + 28, 1140, ya + 62, "w")
-    s.text(1140, ya + 80, "K1 → speakers (sheet 6)", "middle", "sm b pwrt")
+    s.text(1140, ya + 80, "6 speakers (sheet 6)", "middle", "sm b pwrt")
     # blocks on the board
     s.rect(560, 96, 160, 160, "blk", 4)
     s.text(640, 122, "A1  Pico 2 W", "middle", "b")
@@ -426,7 +432,7 @@ def fig_overview():
     s.text(640, 436, "Power", "middle", "b pwrt")
     s.text(640, 460, "24 V → F1 → PS2 buck", "middle", "sm")
     s.text(640, 480, "→ +5V; U1 → 3V3_A", "middle", "sm")
-    s.text(640, 500, "U4, K1: speaker relay", "middle", "sm")
+    s.text(640, 500, "U4: amplifier enable", "middle", "sm")
     # S/PDIF receiver, HDMI and ARC out, on the right-hand edge
     yy = 430
     s.rect(756, yy - 18, 14, 12, "conn")
@@ -438,7 +444,7 @@ def fig_overview():
     s.text(815, yy + 26, "← DATA, ERROR", "middle", "sm")
     s.rect(860, yy - 28, 190, 56, "mod", 4)
     s.text(872, yy - 6, "M7  DIR9001", "start", "b")
-    s.text(872, yy + 13, "S/PDIF in 6 · optical, coax", "start", "sm")
+    s.text(872, yy + 13, "S/PDIF, input 1 · optical, coax", "start", "sm")
     for yy, ref, lbl in ((490, "J19", "M9 HDMI → TV: CEC, ARC, EDID"),
                          (524, "J20", "ARC OUT socket → patch to M7 coax")):
         s.rect(756, yy - 6, 14, 12, "conn")
@@ -447,9 +453,9 @@ def fig_overview():
         s.text(826, yy + 4, lbl, "start", "sm")
     # bottom connectors
     for x, ref, what in ((520, "J11", "24 V in"), (570, "J12", "IR"), (620, "J14", "panel"),
-                         (670, "J15", "amp"), (720, "J16/17", "speakers")):
+                         (670, "J15/25/26", "amps"), (730, "J16", "amp CS")):
         s.rect(x - 9, 552, 18, 14, "conn")
-        s.line(x, 566, x, 588, "pwr" if ref in ("J11", "J15") else "w")
+        s.line(x, 566, x, 588, "pwr" if ref in ("J11", "J15/25/26") else "w")
         s.text(x, 606, ref, "middle", "sm b")
         s.text(x, 624, what, "middle", "sm")
     return s.svg()
@@ -620,7 +626,7 @@ PICO_RIGHT = [
     (37, "3V3_EN", ("nc", None)),
     (36, "3V3", ("ir3v3", None)),
     (35, "ADC_VREF", ("nc", None)),
-    (34, "GP28", ("lbl", "KEYS · ADC2 · PUSH/KO ladder (sheet 5)")),
+    (34, "GP28", ("lbl", "KEYS · ADC2 · PUSH/BACK ladder (sheet 5)")),
     (33, "GND", ("g", None)),
     (32, "GP27", ("lbl", "R10 → J14.4 · display SDA (SPI1 TX)")),
     (31, "GP26", ("lbl", "R9 → J14.3 · display SCL (SPI1 SCK)")),
@@ -748,7 +754,7 @@ def fig_pico():
 def fig_panel():
     s = Svg(1240, 660, "Front panel: J14 connects the ST7789 display and EC11 encoder module. SCK and data from "
             "GP26 and GP27 through 33 ohm resistors, DC from GP22, CS to ground, VCC to 3V3_A, reset "
-            "from an RC, backlight through PNP Q1 from GP21, encoder A and B to GP0 and GP1 with pull-ups, PUSH and KO through 10k and 33k to GP28.", 1000)
+            "from an RC, backlight through PNP Q1 from GP21, encoder A and B to GP0 and GP1 with pull-ups, PUSH and BACK through 10k and 33k to GP28.", 1000)
     y0, pitch, jx = 70, 48, 900
     ys = [y0 + i * pitch for i in range(12)]
     s.rect(jx, y0 - 20, 44, 11 * pitch + 40, "conn")
@@ -833,7 +839,7 @@ def fig_panel():
         pullup(560 if i == 8 else 600, y, rr)
         s.dot(760 if i == 8 else 800, y)
         s.cap_v(760 if i == 8 else 800, y, "w", 28, cc)
-    # 11 PUSH, 12 KO -> KEYS node on GP28
+    # 11 PUSH, 12 BACK -> KEYS node on GP28
     y11, y12 = ys[10], ys[11]
     pico(y11, "GP28 · pin 34 · ADC2")
     s.line(250, y11, 700, y11)
@@ -850,7 +856,7 @@ def fig_panel():
     s.res_h(740, y12, "w", 40)
     s.line(780, y12, jx, y12)
     s.text(760, y12 + 20, "R7 33 kΩ", "middle", "pin")
-    s.text(60, y12 + 44, "KEYS reads 3.30 V idle, 2.53 V KO, 1.65 V PUSH, 1.43 V both (switches close to the module's GND).",
+    s.text(60, y12 + 44, "KEYS reads 3.30 V idle, 2.53 V BACK, 1.65 V PUSH, 1.43 V both (switches close to the module's GND).",
            "start", "sm dim")
     return s.svg()
 
@@ -859,7 +865,7 @@ def fig_panel():
 # Figure 4: power
 # ---------------------------------------------------------------------------
 def fig_power():
-    s = Svg(1240, 420, "Power: 24 V from J11 through fuse F1 to the +24V rail, which feeds the amplifier through J15 and "
+    s = Svg(1240, 420, "Power: 24 V from J11 through fuse F1 to the +24V rail, which feeds the amplifier modules through J15, J25 and J26 and "
             "buck converter PS2. PS2 makes 5.15 V, filtered by L1 and fused by F2, for the +5V rail; U1 makes 3V3_A; "
             "D1 feeds the Pico VSYS.", 1000)
     yt, ym, yl, yv = 70, 170, 270, 360
@@ -878,13 +884,13 @@ def fig_power():
     s.rect(98, yt - 6, 34, 12, "comp")
     s.line(104, yt, 126, yt, "comp-l")
     s.line(132, yt, 180, yt, "pwr")
-    s.text(115, yt - 14, "F1 5 A T", "middle", "pin")
+    s.text(115, yt - 14, "F1 10 A T", "middle", "pin")
     # +24V rail
     s.line(180, yt, 790, yt, "pwr")
     s.dot(210, yt, "dotp")
     s.cap_v(210, yt, "pwr", 40, "C21 470 µF 35 V", polar=True)
-    s.text(796, yt - 6, "+24V → J15 amplifier power (A2)", "start", "sm b pwrt")
-    s.text(796, yt + 12, "      → U4, K1 speaker relay (sheet 6)", "start", "sm pwrt")
+    s.text(796, yt - 6, "+24V → J15, J25, J26 amplifier power (A2–A4)", "start", "sm b pwrt")
+    s.text(796, yt + 12, "      → U4 amplifier enable (sheet 6)", "start", "sm pwrt")
     # PS2 buck
     s.dot(330, yt, "dotp")
     s.line(330, yt, 330, ym, "pwr")
@@ -937,21 +943,23 @@ def fig_power():
     s.line(662, yv, 720, yv, "pwr")
     s.text(650, yv - 14, "D1 1N5819", "middle", "pin")
     s.text(726, yv + 4, "Pico VSYS (pin 39)", "start", "sm b pwrt")
-    s.text(40, yv + 40, "Ground: all returns meet at J11 pin 2. The amplifier's ground reaches the board only through J15 and the front DAC audio lead.",
+    s.text(40, yv + 40, "Ground: all returns meet at J11 pin 2. Each amplifier's ground reaches the board only through its power terminal and its DAC's audio lead.",
            "start", "sm dim")
     return s.svg()
 
 
 # ---------------------------------------------------------------------------
-# Figure 6: speaker amplifier and relay
+# Figure 6: speaker amplifiers and their enable
 # ---------------------------------------------------------------------------
 def fig_amp():
-    s = Svg(1240, 470, "Speaker outputs: amplifier A2 is fed from the front DAC and powered from J15. Its outputs reach the "
-            "speakers through relay K1, which closes about one second after the 24 V supply is good and opens as soon "
-            "as it falls below about 19 V. U4, an LM393, compares a delayed and an undelayed divider of the 24 V rail "
-            "with a 5.1 V zener reference; its open-collector outputs drive Q2 and the relay coil.", 1000)
+    s = Svg(1240, 500, "Speaker outputs: three TPA3116D2 amplifiers, A2 front, A3 centre and LFE, A4 surround, each fed "
+            "from its DAC's output sockets and powered from its own terminal. Their CS pins (the chip's MUTE: high = "
+            "outputs off) share AMP_MUTE. U4, an LM393, raises READY about one second after the 24 V supply is good and "
+            "drops it as soon as the supply falls below about 19 V; Q2 inverts it, so AMP_MUTE is high (muted) unless "
+            "READY is high, and also whenever U4 has no power. U4 compares a delayed and an undelayed divider of the "
+            "24 V rail with a 5.1 V zener reference; its open-collector outputs are wired together.", 1000)
     rail = 60
-    s.line(40, rail, 700, rail, "pwr")
+    s.line(40, rail, 540, rail, "pwr")
     s.text(34, rail + 4, "+24V", "end", "sm b pwrt")
     # B divider (delay): R18 1M / R19 330k, C19
     xb, yb = 70, 320
@@ -975,7 +983,7 @@ def fig_amp():
     s.dot(xa, ya)
     s.res_v(xa, ya, "w", 40)
     s.gnd(xa, ya + 40)
-    s.text(xa - 8, ya + 26, "R15 33 kΩ", "end", "pin")
+    s.text(xa - 8, ya + 26, "R15 36 kΩ", "end", "pin")
     s.dot(320, ya)
     s.cap_v(320, ya, "w", 34, "C18 100 nF")
     s.line(xa, ya, 440, ya)
@@ -992,21 +1000,23 @@ def fig_amp():
     s.poly([(400, ya), (400, ya - 44), (410, ya - 44)])
     s.res_h(410, ya - 44, "w", 40)
     s.poly([(450, ya - 44), (540, ya - 44), (540, ya + 10)])
-    s.text(430, ya - 54, "R16 1 MΩ", "middle", "pin")
+    s.text(430, ya - 54, "R16 240 kΩ", "middle", "pin")
     # wired-AND outputs
     s.line(500, ya + 10, 580, ya + 10)
     s.dot(540, ya + 10)
     s.line(500, yb + 10, 580, yb + 10)
     s.line(580, ya + 10, 580, yb + 10)
     s.dot(580, ya + 10)
-    # R20 pull-up
-    s.dot(580, rail, "dotp")
+    # R20 pull-up to +5V (the CS inputs are logic pins)
+    s.line(570, rail, 590, rail, "pwr")
+    s.text(580, rail - 6, "+5V", "middle", "sm b pwrt")
     s.res_v(580, rail, "w", ya + 10 - rail)
     s.text(588, 110, "R20 10 kΩ", "start", "pin")
-    # R21 to Q2 base
-    yq = 240
+    # READY -> R21 -> Q2 (inverter) -> AMP_MUTE, pulled up by R42
+    yq = 260
     s.dot(580, yq)
     s.line(580, yq, 600, yq)
+    s.text(560, yq + 4, "READY", "end", "sm b")
     s.res_h(600, yq, "w", 40)
     s.text(620, yq - 10, "R21 22 kΩ", "middle", "pin")
     s.line(640, yq, 668, yq)
@@ -1015,23 +1025,24 @@ def fig_amp():
     s.line(668, yq - 4, 692, yq - 16, "comp-l")
     s.line(668, yq + 4, 692, yq + 16, "comp-l")
     s.add(f'<polygon points="692,{yq+16} 684,{yq+15} 689,{yq+9}" class="arrow"/>')
-    s.text(706, yq + 36, "Q2 BC337", "start", "pin")
+    s.text(700, yq + 36, "Q2 BC547", "start", "pin")
     s.line(692, yq + 16, 692, yq + 40)
     s.gnd(692, yq + 40)
-    # relay coil + D4
-    s.dot(692, rail, "dotp")
-    s.line(692, rail, 692, 110)
-    s.rect(680, 110, 24, 60, "comp")
-    s.line(680, 110, 704, 170, "comp-l")
-    s.text(712, 126, "K1 coil", "start", "sm b")
-    s.line(692, 170, 692, yq - 16)
-    s.dot(692, 190)
-    s.poly([(692, 190), (644, 190), (644, 152)])
-    s.add('<polygon points="636,152 652,152 644,132" class="comp"/>')
-    s.line(636, 130, 652, 130, "comp-l")
-    s.poly([(644, 130), (644, 90), (692, 90)])
-    s.dot(692, 90)
-    s.text(636, 176, "D4 1N4148", "end", "pin")
+    ym = 170
+    s.line(682, rail, 702, rail, "pwr")
+    s.text(692, rail - 6, "+5V", "middle", "sm b pwrt")
+    s.res_v(692, rail, "w", ym - 20 - rail)
+    s.line(692, ym - 20, 692, yq - 16)
+    s.text(700, 104, "R42 2.2 kΩ", "start", "pin")
+    s.dot(692, ym)
+    s.line(692, ym, 740, ym)
+    s.text(684, ym + 4, "AMP_MUTE", "end", "sm b")
+    s.rect(740, ym - 36, 14, 84, "conn")
+    s.text(747, ym - 44, "J16", "middle", "sm b")
+    s.line(754, ym, 790, ym)
+    s.dot(790, ym)
+    s.text(772, ym + 16, "W20", "middle", "sm")
+    s.line(790, 144, 790, 424)
     # VREF: R17 from +24V, D3 to GND (drawn with a net label to avoid crossings)
     xz, yz = 370, 240
     s.text(xz, yz - 46, "+24V", "middle", "sm b pwrt")
@@ -1046,43 +1057,31 @@ def fig_amp():
     s.text(xz - 12, yz + 16, "D3 5.1 V", "end", "pin")
     s.line(xz, yz, xz + 24, yz)
     s.text(xz + 28, yz + 4, "VREF", "start", "sm b")
-    s.text(560, 420, "U4: pin 8 to +24V, pin 4 to GND, C20 100 nF across them.", "middle", "sm dim")
-    s.text(560, 440, "Relay closes ≈ 1 s after power-up; opens below ≈ 19.4 V (re-arms above ≈ 21 V).", "middle", "sm dim")
+    s.text(330, 440, "U4: pin 8 to +24V, pin 4 to GND, C20 100 nF across them.", "middle", "sm dim")
+    s.text(330, 460, "Amplifiers play ≈ 1 s after power-up; muted below ≈ 19.3 V (play again above ≈ 21.4 V).", "middle", "sm dim")
 
-    # amplifier and speaker switching
-    ax, ay = 880, 230
-    s.rect(ax, ay, 130, 150, "blk-p", 4)
-    s.text(ax + 65, ay + 22, "A2 TPA3118", "middle", "sm b")
-    s.text(ax + 65, ay + 40, "2 × 30 W, gain 20 dB", "middle", "sm")
-    s.text(ax + 6, ay + 76, "IN L G R", "start", "pin")
-    s.line(ax - 30, ay + 72, ax, ay + 72)
-    s.text(ax - 34, ay + 66, "W21 ← output sockets", "end", "sm")
-    s.text(ax - 34, ay + 84, "(in parallel, front DAC)", "end", "sm dim")
-    s.text(ax + 6, ay + 132, "PVCC", "start", "pin")
-    s.line(ax + 40, ay + 150, ax + 40, ay + 176, "pwr")
-    s.text(ax + 40, ay + 192, "W19 ← J15 +24V, GND", "middle", "sm pwrt")
-    outs = [("L+", ay + 30, True), ("L−", ay + 58, False), ("R+", ay + 98, True), ("R−", ay + 126, False)]
-    jx, kx, sx = 1030, 1080, 1190
-    s.rect(jx, ay + 16, 14, 124, "conn")
-    s.text(jx + 7, ay + 6, "J16", "middle", "sm b")
-    s.rect(sx, ay + 16, 14, 124, "conn")
-    s.text(sx + 7, ay + 6, "J17", "middle", "sm b")
-    for lbl, y, switched in outs:
-        s.line(ax + 130, y, jx, y)
-        s.text(ax + 124, y + 4, lbl, "end", "pin")
-        if switched:
-            s.line(jx + 14, y, kx, y)
-            s.dot(kx, y)
-            s.line(kx, y, kx + 44, y - 14, "comp-l")
-            s.dot(kx + 50, y)
-            s.line(kx + 50, y, sx, y)
-        else:
-            s.line(jx + 14, y, sx, y)
-        s.text(sx + 20, y + 4, lbl, "start", "sm")
-    s.text(kx + 25, ay - 2, "K1", "middle", "sm b")
-    s.add(f'<line x1="{kx+22}" y1="{ay+10}" x2="{kx+22}" y2="{ay+100}" class="w dash"/>')
-    s.add(f'<polyline points="704,150 860,150 860,200 {kx+22},200 {kx+22},{ay+10}" class="w dash" fill="none"/>')
-    s.text(sx + 7, ay + 160, "speakers", "middle", "sm")
+    # three amplifiers, CS (MUTE) from the AMP_MUTE bus, speakers straight from their terminals
+    amps = [("A2", "front", "W21 ← front sockets", "J15", ("FL", "FR")),
+            ("A3", "centre, LFE", "W31 ← C/LFE sockets", "J25", ("C", "LFE")),
+            ("A4", "surround", "W32 ← SL/SR sockets", "J26", ("SL", "SR"))]
+    ax, aw, ah = 820, 250, 112
+    for k, (ref, what, lead, pj, (l, r)) in enumerate(amps):
+        ay = 56 + k * 140
+        s.rect(ax, ay, aw, ah, "blk-p", 4)
+        s.text(ax + 10, ay + 20, f"{ref}  TPA3116D2 · {what}", "start", "sm b")
+        s.text(ax + 10, ay + 42, "In-L, In-R, GND " + lead, "start", "pin")
+        s.text(ax + 10, ay + 62, f"VCC, GND ← {pj} +24V (W19)", "start", "pin pwrt")
+        s.text(ax + 10, ay + 92, "CS (MUTE)", "start", "pin")
+        s.dot(790, ay + 88)
+        s.line(790, ay + 88, ax, ay + 88)
+        outs = [(f"{l} +", "SPL+", True), (f"{l} −", "SPL−", False), (f"{r} +", "SPR+", True), (f"{r} −", "SPR−", False)]
+        for j, (lbl, pin, plus) in enumerate(outs):
+            y = ay + 18 + j * 24
+            s.text(ax + aw - 6, y + 4, pin, "end", "pin")
+            s.line(ax + aw, y, 1140, y)
+            s.circle(1148, y, 7, "rcaL" if plus else "comp")
+            s.text(1164, y + 4, lbl, "start", "sm")
+    s.text(1170, 488, "binding posts", "middle", "sm dim")
     return s.svg()
 
 
@@ -1296,10 +1295,10 @@ def power_table():
     five, mixer24, total = supply_ma()
     rows = "".join(f"<tr><td>{e(l)}</td><td>{e(r)}</td><td class=n>≈ {mA}</td></tr>" for l, r, mA in POWER)
     return ('<table><thead><tr><th>Load</th><th>Rail</th><th class=n>mA</th></tr></thead>'
-            f'<tbody>{rows}<tr class="tot"><td>Mixer total on +5V</td><td>+5V</td><td class=n>≈ {five}</td></tr>'
-            f'<tr><td>Mixer through PS2 (85 % efficient)</td><td>+24V</td><td class=n>≈ {mixer24}</td></tr>'
-            f'<tr><td>Amplifier A2, both channels at full power (sine, 8 Ω)</td><td>+24V</td><td class=n>≈ {AMP_MA}</td></tr>'
-            f'<tr><td>K1 relay coil and its timer</td><td>+24V</td><td class=n>≈ {RELAY_MA}</td></tr>'
+            f'<tbody>{rows}<tr class="tot"><td>Main board and modules total on +5V</td><td>+5V</td><td class=n>≈ {five}</td></tr>'
+            f'<tr><td>The same through PS2 (85 % efficient)</td><td>+24V</td><td class=n>≈ {mixer24}</td></tr>'
+            + "".join(f'<tr><td>Amplifier {a}, both channels at full power (sine, 8 Ω)</td><td>+24V</td><td class=n>≈ {AMP_MA}</td></tr>' for a in ("A2", "A3", "A4"))
+            + f'<tr><td>U4 amplifier enable</td><td>+24V</td><td class=n>≈ {AMP_CTL_MA}</td></tr>'
             f'<tr class="tot"><td>Total from the 24 V supply</td><td>+24V</td><td class=n>≈ {total}</td></tr>'
             "</tbody></table>")
 
@@ -1401,8 +1400,8 @@ def page():
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pico Mixer hardware</title>
-<meta name="claude:search" content="Wiring diagrams and bill of materials for an audio mixer with four stereo analogue inputs, a DIR9001 S/PDIF input with Dolby Digital decoding, a 5.1 output, HDMI CEC control and an ARC output built from a Raspberry Pi Pico 2 W, four PCM1808 ADC modules, three PCM5102A DAC modules, a 2 × 30 W speaker amplifier and a front-panel ST7789 display with rotary encoder. Schematic-style sheets show the system wiring, clock distribution, Pico pin connections, power supply and front panel, followed by connector pinout tables and a grouped parts list. Also called a circuit diagram, schematic or BOM.">
+<title>riban AV Amp hardware</title>
+<meta name="claude:search" content="Wiring diagrams and bill of materials for an audio-video amplifier (riban AV Amp) with up to four stereo analogue inputs, a DIR9001 S/PDIF input with Dolby Digital decoding, a 5.1 output, HDMI CEC control and an ARC output built from a Raspberry Pi Pico 2 W, four PCM1808 ADC modules, three PCM5102A DAC modules, three 2 × 50 W TPA3116D2 speaker amplifiers and a front-panel ST7789 display with rotary encoder. Schematic-style sheets show the system wiring, clock distribution, Pico pin connections, power supply and front panel, followed by connector pinout tables and a grouped parts list. Also called a circuit diagram, schematic or BOM.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
@@ -1411,15 +1410,15 @@ def page():
 </head>
 <body>
 <header class="band"><div class="wrap">
-<h1>Pico Mixer hardware</h1>
-<p class="lead">A mixer with a 5.1 output: four stereo line inputs, USB playback and an S/PDIF input (optical or coax, through a DIR9001 receiver) mixed to the front pair, and Dolby Digital from S/PDIF decoded by the Pico to all six channels. One main board carries the Pico 2 W, a clock multiplexer, two clock buffers and the power supply. Four PCM1808 modules and three PCM5102A modules (front, centre and LFE, surround) plug into it with JST XH cables, and each module's audio lead is wired straight to a pair of RCA sockets. The Pico generates the clocks, except while the S/PDIF receiver has a signal: then the receiver's clocks run everything, so its audio needs no sample-rate conversion. A display with a rotary encoder, an IR remote and the TV's own remote (by HDMI CEC) run the mixer, and a 2 × 30 W amplifier fed from the front output drives a pair of speakers from the same 24 V supply.</p>
+<h1>riban AV Amp hardware</h1>
+<p class="lead">An audio-video amplifier with a 5.1 output: up to four stereo line inputs, USB playback and an S/PDIF input (optical or coax, through a DIR9001 receiver) mixed to the front pair, and Dolby Digital from S/PDIF decoded by the Pico to all six channels. One main board carries the Pico 2 W, a clock multiplexer, two clock buffers and the power supply. Four PCM1808 modules and three PCM5102A modules (front, centre and LFE, surround) plug into it with JST XH cables, and each module's audio lead is wired straight to a pair of RCA sockets. The Pico generates the clocks, except while the S/PDIF receiver has a signal: then the receiver's clocks run everything, so its audio needs no sample-rate conversion. A display with a rotary encoder, an IR remote and the TV's own remote (by HDMI CEC) run the amplifier, and three TPA3116D2 amplifiers, one per DAC, drive six speakers from the same 24 V supply.</p>
 <div class="figs">
 <div><b>6 in · 5.1 out</b><span>stereo in: 4 analogue, USB, S/PDIF · Dolby Digital</span></div>
 <div><b>HDMI</b><span>CEC volume, ARC on a socket</span></div>
-<div><b>2 × 30 W</b><span>speakers, alongside the line output</span></div>
+<div><b>6 × 30 W</b><span>speakers (3 × TPA3116D2), alongside the line outputs</span></div>
 <div><b>Clock</b><span>the Pico at 48 kHz, or the S/PDIF source</span></div>
 <div><b>{n_cables} cables</b><span>JST XH, straight through</span></div>
-<div><b>≈ {total_ma / 1000:.1f} A</b><span>at full power, from a 24 V 4 A supply</span></div>
+<div><b>≈ {total_ma / 1000:.1f} A</b><span>at full power, from a 24 V 9.2 A supply</span></div>
 </div>
 <p class="hint">The drawings are full-size sheets: scroll each one sideways.</p>
 </div></header>
@@ -1431,7 +1430,7 @@ def page():
 <div class="sheet"><h2>Every module connects to the main board with two 6-way cables</h2><small>Sheet 1 of 7</small></div>
 <p>The data cable carries clocks, audio data and the logic supply. The config cable sets the module's strap pins from the main board, and on the ADCs it also carries 5 V. Audio never passes through the main board.</p>
 <figure><div class="scroll draw">{fig_overview()}</div>
-<figcaption>Solid line: data cable (J1–J4, J9, J21, J23). Dashed line: config cable (J5–J8, J10, J22, J24). Red: the cable carries clocks. Every module receives its clocks from the main board; all ADCs are slaves. M7's S/PDIF audio reaches the Pico as I²S on J18 (sheet 7). USB playback from a computer is the fifth stereo input and S/PDIF the sixth, both inside the mixer. Stereo inputs play on the front pair; Dolby Digital plays on all six outputs.</figcaption></figure>
+<figcaption>Solid line: data cable (J1–J4, J9, J21, J23). Dashed line: config cable (J5–J8, J10, J22, J24). Red: the cable carries clocks. Every module receives its clocks from the main board; all ADCs are slaves. M7's S/PDIF audio reaches the Pico as I²S on J18 (sheet 7). S/PDIF is input 1, the line inputs follow and USB playback from a computer is the last. Stereo inputs play on the front pair; Dolby Digital plays on all six outputs.</figcaption></figure>
 </div></section>
 
 <section id="clocks" class="band"><div class="wrap">
@@ -1443,42 +1442,42 @@ def page():
 
 <section id="pico" class="band"><div class="wrap">
 <div class="sheet"><h2>The Pico reads 4 ADC lines and drives 3 DAC lines</h2><small>Sheet 3 of 7</small></div>
-<p>Pin numbers are the Pico's physical pins, top view with USB at the top. ADC data lines connect directly; the firmware enables the internal pull-ups and uses them to detect missing ADC boards. The DAC data lines go through R22 (GP8, front), R40 (GP17, centre/LFE) and R41 (GP12, surround). GP2 and GP3 are inputs: they read back the clocks U5 passes on (sheet 2). GP10, GP13 and GP16 serve the S/PDIF receiver, and GP11, GP18 and GP19 the HDMI port (sheet 7). No GPIO is free.</p>
+<p>Pin numbers are the Pico's physical pins, top view with USB at the top. ADC data lines connect directly; the firmware enables the internal pull-ups, so an unused line reads a steady level. The number of ADC boards is set when the firmware is built (<code>-DAMP_ADCS=n</code>, default 4); fit them from ADC 1 upwards. The DAC data lines go through R22 (GP8, front), R40 (GP17, centre/LFE) and R41 (GP12, surround). GP2 and GP3 are inputs: they read back the clocks U5 passes on (sheet 2). GP10, GP13 and GP16 serve the S/PDIF receiver, and GP11, GP18 and GP19 the HDMI port (sheet 7). No GPIO is free.</p>
 <figure><div class="scroll draw">{fig_pico()}</div>
 <figcaption>A plain Pico 2 (no WiFi or Bluetooth) has the same pinout and plugs into the same socket; build the firmware with <code>-DPICO_BOARD=pico2</code>. R1 and C17 hold all three DACs muted for about 120 ms after power-up; by then the firmware is already fading the audio in from silence. D2 empties C17 as the supply falls, so the DACs mute before they lose power. GP21 drives the display backlight.</figcaption></figure>
 </div></section>
 
 <section id="power" class="band"><div class="wrap">
-<div class="sheet"><h2>One 24 V supply feeds the amplifier and, through a buck converter, the mixer</h2><small>Sheet 4 of 7</small></div>
+<div class="sheet"><h2>One 24 V supply feeds the amplifier modules and, through a buck converter, everything else</h2><small>Sheet 4 of 7</small></div>
 <figure><div class="scroll draw">{fig_power()}</div>
 <figcaption>PS2 is a ready-made buck module; L1 and C1 filter its 150 kHz ripple off the +5V rail. D1 lets the Pico take power from USB or the +5V rail, whichever is higher. With only USB connected, the Pico runs and makes the clocks, but the converters are unpowered, so the ADC scan finds no boards.</figcaption></figure>
 <div class="grid"><div><h3>Power budget</h3><p class="sub" style="color:var(--dim);font-size:14px">Estimates from typical datasheet figures; measure on first power-up.</p>{power_table()}
 </div>
-<div><h3>Supply, fuses and regulators</h3><p>The amplifier's figure is continuous full power on both channels; music averages far less, so a 24 V 4 A supply has ample margin. F1 protects the 24 V wiring; F2 protects the mixer's +5V wiring if a cable is plugged in shorted.</p><p>Set PS2 to 5.15 V with nothing connected to its output. That covers F2's drop (up to about 0.2 V; F2 can be an MF-R110 or an RXEF100) and keeps the PCM1808 analogue supply above its 4.5 V minimum. Check +5V at the furthest ADC config connector with everything running.</p><p>U1 dissipates about (5.15 − 3.3) V × 105 mA ≈ 0.2 W, about a 10 °C rise in free air, so it needs no heatsink.</p></div>
+<div><h3>Supply, fuses and regulators</h3><p>The amplifier figures are continuous full power on all six channels at once; music and film average far less, so a 24 V 9.2 A supply has ample margin. J13, W17, J11 and the +24V copper to J15, J25 and J26 carry up to about 9 A: use 14 AWG for W17 and wide traces (or bus wire) on the board. A 5.5 × 2.5 mm DC jack is rated only about 5 A, hence the 4-pin KPPX socket. F1 protects the 24 V wiring; F2 protects the +5V wiring if a cable is plugged in shorted.</p><p>Set PS2 to 5.15 V with nothing connected to its output. That covers F2's drop (up to about 0.2 V; F2 can be an MF-R110 or an RXEF100) and keeps the PCM1808 analogue supply above its 4.5 V minimum. Check +5V at the furthest ADC config connector with everything running.</p><p>U1 dissipates about (5.15 − 3.3) V × 105 mA ≈ 0.2 W, about a 10 °C rise in free air, so it needs no heatsink.</p></div>
 </div>
 </div></section>
 
 <section id="panel" class="band"><div class="wrap">
 <div class="sheet"><h2>The display and encoder need seven Pico pins</h2><small>Sheet 5 of 7</small></div>
-<p>The front panel is a 2.4-inch ST7789 TFT (320 × 240) and EC11 encoder module on one 12-way cable. Its chip select is tied low and its reset comes from an RC on the main board, so the display uses only SPI clock, SPI data and DC. The backlight is switched by Q1 with 25 kHz PWM from GP21: brightness is a setting, and the firmware dims it when the panel is idle. The encoder's push (select) and the KO key (back) share one ADC pin on a resistor ladder. The encoder takes over GP0 and GP1, so the firmware's console moves from the debug UART to USB.</p>
+<p>The front panel is a 2.4-inch ST7789 TFT (320 × 240) and EC11 encoder module on one 12-way cable. Its chip select is tied low and its reset comes from an RC on the main board, so the display uses only SPI clock, SPI data and DC. The backlight is switched by Q1 with 25 kHz PWM from GP21: brightness is a setting, and the firmware dims it when the panel is idle. The encoder's push (select) and the BACK key (back) share one ADC pin on a resistor ladder. The encoder takes over GP0 and GP1, so the firmware's console moves from the debug UART to USB.</p>
 <figure><div class="scroll draw">{fig_panel()}</div>
 <figcaption>Red: SPI at 38.4 MHz, kept under 30 cm. The firmware drives the display in SPI mode 3, which an ST7789 needs when CS is held low. A <a href="https://claude.ai/artifact/9xQqh2L7WyJFeVWLXmJyVz">browser emulator</a> of the menu runs the firmware's own UI code.</figcaption></figure>
-<div style="margin-top:22px">{pin_table("Front panel · J14 ↔ module P4", "Module header: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, KO", PANEL)}</div>
+<div style="margin-top:22px">{pin_table("Front panel · J14 ↔ module P4", "Module header: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, BACK", PANEL)}</div>
 </div></section>
 
 <section id="amp" class="band"><div class="wrap">
-<div class="sheet"><h2>The speakers connect a second after the power is good</h2><small>Sheet 6 of 7</small></div>
-<p>The front DAC (M5) feeds both the front RCA line output and, in parallel, a TPA3118 stereo amplifier board: W21 runs from the back of the front output sockets to the amplifier's input. Centre, LFE and surrounds are line outputs only, for powered speakers or another amplifier. The PCM5102A drives both easily. The board's mute pins aren't accessible, so relay K1 disconnects the speakers instead. U4 closes it about a second after the 24 V supply comes up, when the DAC and the amplifier have settled, and opens it as soon as the supply starts to fall, before the amplifier loses power. A ready-made speaker-protection board wouldn't work here: the amplifier's bridged outputs sit at 12 V, which such boards read as a DC fault.</p>
-<figure><div class="scroll draw">{fig_amp()}</div>
-<figcaption>K1 breaks the + side of each speaker; that is enough, since each speaker is driven only between its own + and − terminals. The firmware limits the output to −3 dBFS by default (<code>out limit</code>, the front panel's Output screen, or the web page), which keeps the amplifier just below clipping at 20 dB gain. The line output and the amplifier share the master level and the limit. USB record gets the mix before the limit.</figcaption></figure>
+<div class="sheet"><h2>Three amplifiers wake a second after the power is good</h2><small>Sheet 6 of 7</small></div>
+<p>Each DAC feeds its RCA line output and, in parallel, a TPA3116D2 stereo amplifier module: A2 front left and right, A3 centre (its left channel) and LFE (its right channel, for a passive subwoofer), A4 surround left and right. W21, W31 and W32 run from the back of each pair of output sockets to the module's In-L, GND and In-R pins. The PCM5102A drives a line input and an amplifier input together easily.</p><p>Each module's CS pin is the TPA3116D2's MUTE input: high puts the outputs in high impedance (silent), low lets the amplifier play, and it switches without a thump. All three CS pins share AMP_MUTE from J16. U4 holds READY low until about a second after the 24 V supply comes up, when the DACs (un-muted by XSMT after about 120 ms) and the amplifiers have settled, and pulls it low again as soon as the supply starts to fall, while the amplifiers still have power. Q2 inverts READY: AMP_MUTE is pulled high by R42 (amplifiers muted) unless READY turns Q2 on. So the amplifiers are also muted whenever U4 isn't running. No speaker relay is needed: the speakers connect straight to the modules' output terminals.</p>
+<figure>{fig_amp()}
+<figcaption>R20 and R42 pull up to +5V: MUTE is a TTL input (it tolerates up to AVCC, but 5 V is plenty). U4's outputs are open-collector, so READY is low while either comparator says so. R42 is 2.2 kΩ so that a pull-down fitted on a module (some tie MUTE low for always-on) still reads high. The firmware limits the output to −3 dBFS by default (<code>out limit</code>, the front panel's Output screen, or the web page), which keeps the amplifiers just below clipping at 20 dB gain. Line outputs and amplifiers share the master level, the trims, the delays and the limit. USB record gets the mix before the trims and the limit.</figcaption></figure>
 </div></section>
 
 <section id="hdmi" class="band"><div class="wrap">
 <div class="sheet"><h2>An S/PDIF receiver joins the mix in step, and the TV's remote sets the level</h2><small>Sheet 7 of 7</small></div>
-<p>Input 6 is S/PDIF, optical or coax, through a DIR9001 receiver module (M7). The DIR9001 recovers the source's clock and outputs 24-bit I²S with SCKO (256 fs), BCKO and LRCKO. While it reports lock (ERROR low on GP13), the firmware fades the output, switches U5 to M7's clocks, restarts its I²S machines and fades back in: every converter and the Pico then run at the source's rate, and the S/PDIF data on GP10 arrives in step with the ADCs, with no sample-rate conversion. When the signal goes, it switches back to its own 48 kHz clocks the same way. USB audio is fixed at 48 kHz, so it pauses while an S/PDIF source runs at any other rate; the analogue inputs work at any rate.</p>
-<p>The HDMI port carries no video. CEC on GP11 makes the mixer the TV's Audio System: the TV's remote sets the master level and mute, and the TV shows the level. The mixer has no standby; it stays on whatever the TV does. It also starts ARC, so the TV sends its sound down pin 14. The TV only does that for a device that powers pin 18 and reads its EDID, so the board supplies +5V through F3 and D6 and reads the EDID through M8 on GP18 and GP19 to learn its HDMI physical address. Hot plug isn't wired (GP12 drives DAC 3): the firmware polls the EDID address every 2 s to see whether a TV is there. Pin 14 goes, AC-coupled, to the ARC OUT socket; to play the TV through the mixer, patch ARC OUT into M7's coax input.</p>
+<p>Input 1 is S/PDIF, optical or coax, through a DIR9001 receiver module (M7). The DIR9001 recovers the source's clock and outputs 24-bit I²S with SCKO (256 fs), BCKO and LRCKO. While it reports lock (ERROR low on GP13), the firmware fades the output, switches U5 to M7's clocks, restarts its I²S machines and fades back in: every converter and the Pico then run at the source's rate, and the S/PDIF data on GP10 arrives in step with the ADCs, with no sample-rate conversion. When the signal goes, it switches back to its own 48 kHz clocks the same way. USB audio is fixed at 48 kHz, so it pauses while an S/PDIF source runs at any other rate; the analogue inputs work at any rate.</p>
+<p>The HDMI port carries no video. CEC on GP11 makes the amplifier the TV's Audio System: the TV's remote sets the master level and mute, and the TV shows the level. The amplifier has no standby; it stays on whatever the TV does. It also starts ARC, so the TV sends its sound down pin 14. The TV only does that for a device that powers pin 18 and reads its EDID, so the board supplies +5V through F3 and D6 and reads the EDID through M8 on GP18 and GP19 to learn its HDMI physical address. Hot plug isn't wired (GP12 drives DAC 3): the firmware polls the EDID address every 2 s to see whether a TV is there. Pin 14 goes, AC-coupled, to the ARC OUT socket; to play the TV through the amplifier, patch ARC OUT into M7's coax input.</p>
 <figure><div class="scroll draw">{fig_hdmi()}</div>
-<figcaption>D5 keeps the 27 kΩ pull-up from loading the CEC bus while the mixer is off (the RP2350's inputs are 3.3 V fail-safe when unpowered), as CEC requires. The firmware tells the TV it takes 2-channel PCM and Dolby Digital 5.1: the DIR9001 passes the Dolby Digital bitstream through untouched and the Pico decodes it. It refuses DTS and the other formats, so the TV converts those to one it can send. ARC is single-ended on pin 14, which all ARC TVs support; eARC TVs fall back to it. ARC OUT is an ordinary coax S/PDIF output, so it can also feed another receiver.</figcaption></figure>
+<figcaption>D5 keeps the 27 kΩ pull-up from loading the CEC bus while the amplifier is off (the RP2350's inputs are 3.3 V fail-safe when unpowered), as CEC requires. The firmware tells the TV it takes 2-channel PCM and Dolby Digital 5.1: the DIR9001 passes the Dolby Digital bitstream through untouched and the Pico decodes it. It refuses DTS and the other formats, so the TV converts those to one it can send. ARC is single-ended on pin 14, which all ARC TVs support; eARC TVs fall back to it. ARC OUT is an ordinary coax S/PDIF output, so it can also feed another receiver.</figcaption></figure>
 <div style="margin-top:22px">{pin_table("HDMI · J19 ↔ M9", "J19 pin 1–8 in table order; the HDMI socket pin is shown under Module", HDMI)}</div>
 </div></section>
 
@@ -1506,18 +1505,18 @@ def page():
 <li><b>Every ADC is a slave</b>MD1 and MD0 are grounded on every ADC config connector (slave mode, SCKI ratio detected automatically). The PCM1808 reads them only at power-on. ADC data is valid about 190 ms after SCKI starts; the firmware waits 250 ms before scanning for ADC boards.</li>
 <li><b>Clear the DAC solder bridges</b>On all three DAC modules: many PCM5102A boards have solder-bridge pads on the back that tie FMT, XSMT, DEMP or FLT high or low. Leave them open: the config cable sets those pins, and a bridged XSMT would defeat the mute. Leave A3V3 unconnected.</li>
 <li><b>XH on 0.1 inch holes</b>JST XH has a 2.50 mm pitch and the module headers 2.54 mm. Across six pins that is 0.2 mm, which fits the module holes. Solder each XH header with pin 1 at the first-listed pin.</li>
-<li><b>Buy same-side cables</b>Pre-made XH cables come as same-side (pin 1 to pin 1) or reversed. These must all be same-side. Crimping your own needs 20 XHP-6, 6 XHP-3, 2 XHP-12, 2 XHP-8 and 1 XHP-2 housings and about 190 SXH-001T-P0.6 contacts.</li>
+<li><b>Buy same-side cables</b>Pre-made XH cables come as same-side (pin 1 to pin 1) or reversed. These must all be same-side. Crimping your own needs 20 XHP-6, 6 XHP-3, 2 XHP-12, 2 XHP-8, 1 XHP-4 and 1 XHP-2 housings and about 195 SXH-001T-P0.6 contacts.</li>
 <li><b>Input level</b>The PCM1808 reaches full scale at about 1 V rms (0.6 × VCC peak to peak). Consumer line level (0.3 V rms) has plenty of headroom, but a 2 V rms CD player or DAC will clip: turn it down or fit an attenuator. The PCM5102A outputs up to 2.1 V rms.</li>
-<li><b>Amplifier gain and level</b>Set the TPA3118 board to its lowest gain, 20 dB, if it has a jumper or gain resistors. At 20 dB the amplifier reaches full power just below the DAC's full scale, and the default −3 dBFS output limit keeps it out of clipping. If the board is fixed at 26 dB, set <code>out limit -9</code>. The limit also applies to the line output sockets.</li>
-<li><b>Speaker wiring</b>The amplifier's outputs are bridged: both terminals of each channel carry signal. Never connect a speaker − to GND, to the case or to the other channel's −. Use binding posts insulated from a metal panel. 4 Ω or 8 Ω speakers both work; at 4 Ω the board may reach its thermal limit on long, loud passages.</li>
-<li><b>Before connecting speakers</b>Power up with a meter across J17.1–J17.2 set to continuity: it should open, then close about a second later. Unplug the supply: it should open at once. Set PS2 to 5.15 V before connecting it to the board.</li>
-<li><b>HDMI: use the TV's ARC input</b>Connect M9 to the TV's HDMI input marked ARC or eARC. On the TV, turn on HDMI control (Anynet+, SimpLink, Bravia Sync, CEC), set the sound output to the receiver or HDMI ARC, and set digital audio to PCM. <code>hdmi</code> shows the physical address the mixer read from the TV; if the cable doesn't pass DDC it falls back to 1.0.0.0 (set it with <code>hdmi pa 2.0.0.0</code> for the TV's HDMI 2, and so on).</li>
+<li><b>Amplifier gain and level</b>Set each TPA3116D2 module to 20 dB if it has a gain jumper or gain resistors (GAIN/SLV pins). At 20 dB the amplifier reaches full power just below the DAC's full scale, and the default −3 dBFS output limit keeps it out of clipping. If the modules are fixed at 26 dB, set <code>out limit -9</code>. The limit also applies to the line output sockets.</li>
+<li><b>Speaker wiring</b>The amplifier's outputs are bridged: both terminals of each channel carry signal. Never connect a speaker − to GND, to the case or to the other channel's −. Use binding posts insulated from a metal panel. 4 Ω or 8 Ω speakers both work; at 4 Ω a module may reach its thermal limit on long, loud passages. Some TPA3116D2 modules have the − terminal of one channel common with GND for a parallel (PBTL) option: use the module in its stereo (BTL) setting.</li>
+<li><b>Before connecting speakers</b>Set PS2 to 5.15 V before connecting it to the board. Then power up with a meter on J16 pin 1: AMP_MUTE should sit at about 5 V (muted), then fall to near 0 V a second later. Unplug the supply: it should rise at once, before +24V has fallen far. If a module has a MUTE jumper or switch, set it to external control (CS).</li>
+<li><b>HDMI: use the TV's ARC input</b>Connect M9 to the TV's HDMI input marked ARC or eARC. On the TV, turn on HDMI control (Anynet+, SimpLink, Bravia Sync, CEC), set the sound output to the receiver or HDMI ARC, and set digital audio to PCM. <code>hdmi</code> shows the physical address the amplifier read from the TV; if the cable doesn't pass DDC it falls back to 1.0.0.0 (set it with <code>hdmi pa 2.0.0.0</code> for the TV's HDMI 2, and so on).</li>
 <li><b>Setting up the DIR9001 module</b>M7 must bring out SCKO, BCKO, LRCKO, DATA and ERROR at 3.3 V logic. Set its straps for 24-bit I²S output (FMT1, FMT0) and SCKO = 256 fs (PSCK1, PSCK0), checking the levels against the DIR9001 datasheet's tables. If ERROR has no header pin, wire it from the chip or its lock LED. If the board has an optical/coax switch, set it to the input you use; some boards take whichever has a signal.</li>
-<li><b>Check the clock switch</b>Play an S/PDIF source: within half a second <code>spdif</code> should report <code>state=active master=dir9001</code> and the source's rate. Unplug it: the mixer returns to <code>master=pico</code> at 48 kHz. U5 must be a 74AC157 or 74LVC157A: a 96 kHz source makes SCKO 24.576 MHz, too fast for a 74HC part at 3.3 V.</li>
-<li><b>Keep the amplifier away from the inputs</b>Mount A2 at the opposite end from the PCM1808 modules and the Pico's antenna, run W20 and the speaker wires straight out, and keep them away from the audio leads.</li>
-<li><b>Front-panel keys and backlight</b>PUSH is the encoder's push switch (select) and KO the separate key (back); both close to the module's GND. Some modules pull BLK up on board; R13 holds it low so the backlight stays off until the firmware drives Q1.</li>
+<li><b>Check the clock switch</b>Play an S/PDIF source: within half a second <code>spdif</code> should report <code>state=active master=dir9001</code> and the source's rate. Unplug it: the amplifier returns to <code>master=pico</code> at 48 kHz. U5 must be a 74AC157 or 74LVC157A: a 96 kHz source makes SCKO 24.576 MHz, too fast for a 74HC part at 3.3 V.</li>
+<li><b>Keep the amplifiers away from the inputs</b>Mount A2–A4 at the opposite end from the PCM1808 modules and the Pico's antenna, give them air (or the heatsinks they come with), run W19 and the speaker wires straight out, and keep them away from the audio leads.</li>
+<li><b>Front-panel keys and backlight</b>PUSH is the encoder's push switch (select) and BACK the separate button; both close to the module's GND. Some modules pull BLK up on board; R13 holds it low so the backlight stays off until the firmware drives Q1.</li>
 <li><b>XSMT needs no Pico pin</b>R1, C17 and D2 un-mute the DACs about 120 ms after power-up and mute them as the supply falls. Leave any XSMT pull-up on the DAC modules open.</li>
-<li><b>Hot plug is not wired</b>Earlier builds had R31 and R32 bringing HDMI pin 19 to GP12. GP12 now drives DAC 3: leave the divider out and pin 19 unconnected. The firmware finds the TV over DDC, so a cable that doesn't pass DDC also loses TV detection; CEC still works.</li>
+<li><b>Hot plug is not wired</b>Earlier builds had R31 and R32 bringing HDMI pin 19 to GP12. GP12 now drives DAC 3: leave the divider out and pin 19 unconnected. The firmware finds the TV over DDC, so a cable that doesn't pass DDC also loses TV detection; CEC still works. If a later change frees a GPIO, hot plug should come back on it (pin 19 through the R31/R32 divider), with the DDC probe kept as a fallback.</li>
 <li><b>Display orientation</b>If the picture is mirrored, upside down or in inverted colours, change <code>LCD_MADCTL</code> or <code>LCD_INVERT</code> in <code>src/board_config.h</code>. If turning the knob clockwise moves backwards, set <code>ENC_REVERSE</code>.</li>
 <li><b>Grounding and layout</b>Use insulated RCA sockets so that audio grounds return only through the modules, and join the chassis to GND at the DC jack only. Keep data and config cables under about 30 cm and run them away from the audio leads.</li>
 </ul>

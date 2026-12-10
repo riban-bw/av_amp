@@ -129,7 +129,7 @@ void cec_init(cec_t *c, const cec_dev_t *dev, void *ctx) {
     c->la = CEC_LA_UNREG;
     c->tv_power = 0xFF;
     c->arc_enabled = true;
-    snprintf(c->osd_name, sizeof c->osd_name, "Pico Mixer");
+    snprintf(c->osd_name, sizeof c->osd_name, "riban AV Amp");   // DEVICE_NAME; at most 14 characters
 }
 
 void cec_set_pa(cec_t *c, uint16_t pa, uint32_t now) {

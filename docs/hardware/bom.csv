@@ -1,10 +1,10 @@
 Group,Reference,Qty,Description,Example part,Notes
 Modules,A1,1,"Raspberry Pi Pico 2 W, or Pico 2 without wireless",Raspberry Pi Pico 2 W / Pico 2,"Plugs into two 1×20 sockets on the main board. A plain Pico 2 needs the pico2 firmware build and has no WiFi, Bluetooth or web page"
 Modules,M1–M4,4,PCM1808 stereo ADC module,"PCM1808 breakout (6-pin data, 6-pin config, 3-pin audio)","All slaves (MD1 = MD0 = GND): SCKI, BCK and LRCK come through U5 from the Pico or M7"
-Modules,"M5, M10, M11",3,PCM5102A stereo DAC module,"PCM5102A breakout (6-pin data, 6-pin config, 3-pin audio)","M5 front L/R (also feeds the amplifier), M10 centre/LFE, M11 surround L/R. Clear any solder bridge that fixes FMT, XSMT, DEMP or FLT"
-Modules,A2,1,"TPA3118 stereo class-D amplifier board, 2 × 30 W, 12–24 V",TPA3118D2 2 × 30 W board,"Fed from the front output sockets, in parallel with the line output. Set its gain to 20 dB if it has a gain jumper"
-Modules,PS2,1,"Buck converter module, adjustable, 3 A",LM2596 adjustable module,24 V → 5.15 V for the mixer; set the voltage before connecting
-Modules,M6,1,"2.4 in 320 × 240 TFT (ST7789, SPI) with EC11 rotary encoder and key","2.4 in TFT + EC11 combination module, 12-pin 0.1 in header","Front panel: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, KO"
+Modules,"M5, M10, M11",3,PCM5102A stereo DAC module,"PCM5102A breakout (6-pin data, 6-pin config, 3-pin audio)","M5 front L/R, M10 centre/LFE, M11 surround L/R; each also feeds an amplifier. Clear any solder bridge that fixes FMT, XSMT, DEMP or FLT"
+Modules,"A2, A3, A4",3,"TPA3116D2 stereo class-D amplifier module, 2 × 50 W, 12–24 V, with a CS (shutdown) pin","TPA3116D2 board, pins In-L, GND, In-R, SPL−, SPL+, SPR−, SPR+, VCC, GND, CS","A2 front, A3 centre (left) and LFE (right), A4 surround. Each fed from its DAC's output sockets, in parallel with the line output. Set the gain to 20 dB if there is a jumper"
+Modules,PS2,1,"Buck converter module, adjustable, 3 A",LM2596 adjustable module,24 V → 5.15 V for the main board and modules; set the voltage before connecting
+Modules,M6,1,"2.4 in 320 × 240 TFT (ST7789, SPI) with EC11 rotary encoder and key","2.4 in TFT + EC11 combination module, 12-pin 0.1 in header","Front panel: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, BACK"
 Modules,M7,1,"S/PDIF receiver module, DIR9001, optical and coax inputs, I²S output with SCKO, BCKO, LRCKO, DATA and ERROR",DIR9001 'SPDIF to I2S' receiver board (TOSLINK + RCA),"Input 6 and, while locked, the clock master. Set SCKO to 256 fs and the format to 24-bit I²S (PSCK and FMT straps). 3.3 V logic. Its sockets face the rear panel"
 Modules,M8,1,"I²C level shifter, 2 channels or more, BSS138",4-channel BSS138 bidirectional level-shifter module,"HDMI DDC: HV side to +5V_HDMI, LV side to 3V3_A"
 Modules,M9,1,"HDMI type A socket breakout, pins to 0.1 in header or screw terminals",HDMI female breakout board (19 pins),"Rear panel. Only pins 2, 5, 8, 11, 13–19 and the shell are used"
@@ -14,13 +14,11 @@ Main board: ICs,U5,1,"Quad 2:1 multiplexer, 74AC157 or 74LVC157A, DIP-16",TI CD7
 Main board: ICs,Q1,1,"PNP transistor, 200 mA, TO-92",2N3906,"Backlight switch, PWM from GP21"
 Main board: ICs,D1,1,"Schottky diode, 1 A",1N5819,"+5V → Pico VSYS, so USB and the supply can both be connected"
 Main board: ICs,D2,1,Small-signal diode,1N4148,Discharges C17 at power-off so the DACs mute before the supply falls
-Main board: ICs,F1,1,"Fuse 5 A slow-blow, 5 × 20 mm, with PCB fuse clips or a panel holder",,In the +24V input
+Main board: ICs,F1,1,"Fuse 10 A slow-blow, 5 × 20 mm, with PCB fuse clips or a panel holder rated 10 A",,In the +24V input
 Main board: ICs,F2,1,"Resettable fuse (PPTC), 1.0–1.1 A hold, radial","Bourns MF-R110 or RXEF100 (1.0 A hold, 2.0 A trip)","+5V rail after PS2. Order by hold current: check the RXEF marking reads 100, not 050 or 200"
-Main board: ICs,U4,1,"Dual comparator, LM393, DIP-8",TI LM393P,Speaker relay timer and supply monitor
-Main board: ICs,Q2,1,"NPN transistor, 500 mA, TO-92",BC337,Relay driver
+Main board: ICs,U4,1,"Dual comparator, LM393, DIP-8",TI LM393P,Amplifier mute: power-up delay and supply monitor
 Main board: ICs,D3,1,"Zener diode 5.1 V, 500 mW",BZX79-C5V1,U4 reference
-Main board: ICs,D4,1,Small-signal diode,1N4148,Relay coil flyback
-Main board: ICs,K1,1,"Relay DPDT, 24 V coil, contacts ≥ 5 A",Omron G2RL-2 DC24,Speaker outputs; closes about 1 s after power-up
+Main board: ICs,Q2,1,"NPN transistor, TO-92",BC547,Inverts READY into AMP_MUTE
 Main board: ICs,"D5, D6",2,"Schottky diode, small signal",BAT85,D5: CEC pull-up (no load on the bus when off). D6: +5V to HDMI pin 18
 Main board: ICs,F3,1,"Resettable fuse (PPTC), 0.1 A hold, radial",Bourns MF-R010,HDMI +5V (the spec allows up to 0.5 A)
 Main board: passives,RN1–RN4,4,"Resistor network, 4 × 47 Ω isolated, SIP-8",Bourns 4308R-102-470,Series termination on every buffered clock output
@@ -28,15 +26,17 @@ Main board: passives,R1,1,"Resistor 100 kΩ, 1/4 W",,XSMT power-on delay with C1
 Main board: passives,R2,1,"Resistor 100 Ω, 1/4 W",,IR receiver supply filter
 Main board: passives,"R3–R6, R8, R12",6,"Resistor 10 kΩ, 1/4 W",,"Display reset, encoder pull-ups, PUSH ladder leg, KEYS pull-up, Q1 base-emitter"
 Main board: passives,R14,1,"Resistor 100 kΩ, 1/4 W",,Supply monitor divider
-Main board: passives,R15,1,"Resistor 33 kΩ, 1/4 W",,Supply monitor divider
-Main board: passives,"R16, R18",2,"Resistor 1 MΩ, 1/4 W",,Supply monitor hysteresis; relay delay
-Main board: passives,"R17, R20",2,"Resistor 10 kΩ, 1/4 W",,Zener feed; comparator output pull-up
-Main board: passives,R19,1,"Resistor 330 kΩ, 1/4 W",,Relay delay
+Main board: passives,R15,1,"Resistor 36 kΩ, 1/4 W",,Supply monitor divider
+Main board: passives,R16,1,"Resistor 240 kΩ, 1/4 W",,Supply monitor hysteresis (≈ 2 V)
+Main board: passives,R18,1,"Resistor 1 MΩ, 1/4 W",,Amplifier enable delay
+Main board: passives,"R17, R20",2,"Resistor 10 kΩ, 1/4 W",,Zener feed; READY pull-up to +5V
 Main board: passives,R21,1,"Resistor 22 kΩ, 1/4 W",,Q2 base
+Main board: passives,R42,1,"Resistor 2.2 kΩ, 1/4 W",,AMP_MUTE pull-up to +5V (strong enough to beat a pull-down on the modules)
+Main board: passives,R19,1,"Resistor 330 kΩ, 1/4 W",,Amplifier enable delay
 Main board: passives,"R11, R13",2,"Resistor 1 kΩ, 1/4 W",,Q1 base; BLK pull-down (overrides any pull-up on the module)
 Main board: passives,R22–R25,4,"Resistor 33 Ω, 1/4 W",,"Series termination on the Pico's outputs: DAC 1 data (GP8), SCKI (GP9), BCK (GP14), LRCK (GP15)"
 Main board: passives,"R40, R41",2,"Resistor 33 Ω, 1/4 W",,Series termination on DAC 2 data (GP17) and DAC 3 data (GP12)
-Main board: passives,R7,1,"Resistor 33 kΩ, 1/4 W",,KO ladder leg
+Main board: passives,R7,1,"Resistor 33 kΩ, 1/4 W",,BACK ladder leg
 Main board: passives,"R9, R10",2,"Resistor 33 Ω, 1/4 W",,Series termination on display SCK and data
 Main board: passives,C1,1,"Capacitor 470 µF 10 V, electrolytic",,+5V bulk
 Main board: passives,"C2, C3",2,"Capacitor 10 µF 16 V, electrolytic",,U1 input and output (LD1117 needs ≥ 10 µF on the output)
@@ -48,7 +48,7 @@ Main board: passives,"C14, C15",2,"Capacitor 10 nF, ceramic",,Encoder A and B de
 Main board: passives,C16,1,"Capacitor 100 nF, ceramic",,KEYS node filter
 Main board: passives,C17,1,"Capacitor 1 µF, ceramic",,XSMT power-on delay
 Main board: passives,"C18, C20",2,"Capacitor 100 nF, ceramic",,Supply monitor filter; U4 decoupling
-Main board: passives,C19,1,"Capacitor 2.2 µF, ceramic or film",,Relay delay (about 1 s)
+Main board: passives,C19,1,"Capacitor 2.2 µF, ceramic or film",,Amplifier enable delay (about 1 s)
 Main board: passives,C21,1,"Capacitor 470 µF 35 V, electrolytic",,+24V bulk
 Main board: passives,L1,1,"Inductor 22 µH, 2 A, radial",,Filters PS2's switching ripple off the +5V rail
 Main board: passives,R26,1,"Resistor 27 kΩ, 1/4 W",,CEC pull-up (the CEC specification value)
@@ -59,8 +59,9 @@ Main board: passives,R39,1,"Resistor 100 kΩ, 1/4 W",,GP16 pull-down: U5 passes 
 Main board: passives,C22,1,"Capacitor 100 nF, ceramic",,U5 decoupling
 Main board: passives,C23,1,"Capacitor 100 nF, ceramic (C0G or X7R)",,ARC coupling to the ARC OUT socket
 Main board: connectors,"J1–J10, J21–J24",14,"JST XH 6-pin header, vertical",JST B6B-XH-A,"J1–J4 ADC data, J5–J8 ADC config, J9/J10 DAC 1 data/config, J21/J22 DAC 2, J23/J24 DAC 3"
-Main board: connectors,"J11, J15",2,"Screw terminal 2-way, 5.08 mm, 10 A",,24 V in; amplifier power
-Main board: connectors,"J16, J17",2,"Screw terminal 4-way, 5.08 mm, 10 A",,Amplifier outputs in; speakers out
+Main board: connectors,J11,1,"Screw terminal 2-way, 5.08 mm, 15 A",,24 V in (up to ≈ 9 A)
+Main board: connectors,"J15, J25, J26",3,"Screw terminal 2-way, 5.08 mm, 10 A",,"Power to amplifiers A2, A3, A4"
+Main board: connectors,J16,1,"JST XH 4-pin header, vertical",JST B4B-XH-A,Amplifier enable (CS) to A2–A4
 Main board: connectors,J12,1,"JST XH 3-pin header, vertical",JST B3B-XH-A,IR receiver
 Main board: connectors,J14,1,"JST XH 12-pin header, vertical",JST B12B-XH-A,Front-panel display and encoder
 Main board: connectors,"J18, J19",2,"JST XH 8-pin header, vertical",JST B8B-XH-A,S/PDIF receiver M7; HDMI (to M9)
@@ -79,16 +80,16 @@ Cables and panel,W23,1,"JST XH 8-way lead, housing one end, 20 cm",,J19 to the H
 Cables and panel,W24,1,"Screened lead, JST XH 2-way housing, 20 cm",,"J20 to the ARC OUT RCA socket: core to the tip, screen to the sleeve"
 Cables and panel,,1,"RCA to RCA coax lead (75 Ω digital), 20–30 cm",,"Patch: ARC OUT to M7's coax input, to play the TV's sound"
 Cables and panel,W16,1,"JST XH 3-way lead, one housing, 20 cm",,Wired to the IR receiver
-Cables and panel,W17,1,"2-core lead, 18 AWG (0.75 mm²)",,DC jack to J11
-Cables and panel,W19,1,"2-core lead, 18 AWG",,J15 to the amplifier's power terminals
-Cables and panel,W20,1,"4-core lead, 18 AWG",,Amplifier speaker terminals to J16
-Cables and panel,W21,1,"Audio lead, 3-core screened or twisted, to the amplifier's input connector",,"Soldered to the front output RCA sockets' tags (L tip, R tip, sleeve) and run to A2's input"
-Cables and panel,,4,"Speaker binding post (2 red, 2 black)",,Wired from J17 with 18 AWG
+Cables and panel,W17,1,"2-core lead, 14 AWG (2.5 mm²)",,Power socket J13 to J11; carries up to ≈ 9 A
+Cables and panel,W19,3,"2-core lead, 18 AWG",,"J15, J25, J26 to the VCC and GND pins of A2, A3, A4"
+Cables and panel,W20,1,"JST XH 4-way housing with three single leads, 26 AWG",,"J16 to the CS pins of A2, A3, A4 (Dupont housings at the module ends)"
+Cables and panel,"W21, W31, W32",3,"Audio lead, 3-core screened or twisted",,"From the back of each DAC's RCA output sockets (L tip, R tip, sleeve) to In-L, In-R, GND of its amplifier: front → A2, centre/LFE → A3, surround → A4"
+Cables and panel,,12,"Speaker binding post (6 red, 6 black)",,Wired straight from each amplifier's SPL+/SPL−/SPR+/SPR− terminals with 18 AWG
 Cables and panel,W18,1,"JST XH 12-way cable, housings both ends, same side, 20 cm",,Main board J14 to the front-panel module
 Cables and panel,,7,"RCA panel socket, insulated from the panel, white",,"In 1–4 left; outputs front L, centre, surround L"
 Cables and panel,,7,"RCA panel socket, insulated from the panel, red",,"In 1–4 right; outputs front R, LFE, surround R"
 Cables and panel,,1,"RCA panel socket, insulated from the panel, black",,ARC OUT
 Cables and panel,,1,HDMI cable,,To the TV's HDMI input marked ARC (or eARC)
-Cables and panel,J13,1,"DC power jack, panel, 5.5 × 2.5 mm, rated 5 A",,
+Cables and panel,J13,1,"Power socket, panel, 4-pin KPPX (power DIN), rated ≥ 10 A",,"Matches PS1's plug: pins 1, 2 GND; 3, 4 +24V (check the supply's label)"
 Cables and panel,IR1,1,"IR receiver, 38 kHz",Vishay TSOP38238,Front panel
-Power,PS1,1,"Power supply 24 V 4 A (96 W) or more, 5.5 × 2.5 mm plug, centre positive",,Mixer ≈ 0.2 A; amplifier up to ≈ 2.9 A
+Power,PS1,1,"Power supply 24 V 9.2 A (220 W), 4-pin KPPX plug",Mean Well GST220A24-R7B,Main board ≈ 0.2 A; three amplifier modules up to ≈ 8.6 A at full continuous power

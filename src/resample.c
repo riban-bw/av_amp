@@ -1,40 +1,9 @@
 #include "resample.h"
 
-#include <math.h>
 #include <string.h>
 
-#define RS_F       7056000.0    // common rate
-#define RS_PASS    19000.0
-#define RS_STOP    24100.0
-#define RS_ATTEN   74.0         // dB, Kaiser design
-
-// Prototype at RS_F, scaled so each phase sums to ~1, zero-padded for 147 x 44.
-static float h[147 * RS_TAPS_MAX];
-
-static double bessel_i0(double x) {
-    double s = 1.0, t = 1.0;
-    for (int k = 1; k < 40; k++) {
-        t *= (x / (2.0 * k)) * (x / (2.0 * k));
-        s += t;
-    }
-    return s;
-}
-
-void rs_tables_init(void) {
-    const int n = RS_PROTO_LEN;
-    double fc = (RS_PASS + RS_STOP) / 2.0 / RS_F;        // cycles per sample at RS_F
-    double beta = 0.1102 * (RS_ATTEN - 8.7);
-    double i0b = bessel_i0(beta);
-    double mid = (n - 1) / 2.0;
-    for (int i = 0; i < n; i++) {
-        double t = i - mid;
-        double sinc = t == 0 ? 2.0 * fc : sin(2.0 * M_PI * fc * t) / (M_PI * t);
-        double r = t / mid;
-        double w = bessel_i0(beta * sqrt(fmax(0.0, 1.0 - r * r))) / i0b;
-        h[i] = (float)(sinc * w * 160.0);                // gain L for the 160-phase case
-    }
-    for (int i = n; i < (int)(sizeof h / sizeof h[0]); i++) h[i] = 0.0f;
-}
+// Prototype filter, generated (in flash: the resampler runs on core 0).
+#include "resample_table.inc"
 
 void rs_setup(rs_t *r, uint32_t fin, uint32_t fout) {
     memset(r, 0, sizeof *r);

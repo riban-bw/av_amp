@@ -113,7 +113,7 @@ void i2s_init(void) {
         uint pin = PIN_ADC_BASE + n;
         gpio_init(pin);
         gpio_set_dir(pin, GPIO_IN);
-        gpio_pull_up(pin);   // an unfitted ADC reads all ones (see hw.c presence detection)
+        gpio_pull_up(pin);   // an unfitted ADC line reads a steady level (the ADC count is a build setting)
     }
     pio_sm_config c = pio_get_default_sm_config();
     sm_config_set_wrap(&c, off_rx, off_rx + I2S_PROG_LEN - 1);

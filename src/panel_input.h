@@ -4,8 +4,8 @@
 // contact bounce on one line only moves the count back and forth.
 //
 // Keys: one ADC pin on a resistor ladder. 10k pull-up to 3.3 V on the node;
-// PUSH shorts the node to GND through 10k, K0 through 33k:
-//   none 3.30 V (4095)   K0 2.53 V (3143)   PUSH 1.65 V (2048)   both 1.43 V (1777)
+// PUSH shorts the node to GND through 10k, BACK through 33k:
+//   none 3.30 V (4095)   BACK 2.53 V (3143)   PUSH 1.65 V (2048)   both 1.43 V (1777)
 #pragma once
 
 #include <stdint.h>

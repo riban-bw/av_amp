@@ -1,4 +1,4 @@
-// Pico Mixer: boot sequence and core-0 super-loop.
+// riban AV Amp: boot sequence and core-0 super-loop.
 //
 // Boot order puts audio first: GPIO safe states -> settings -> converters ->
 // I2S + core-1 engine (audio running, on the Pico's clocks) -> ADC scan -> wireless
@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "pico/stdlib.h"
-#if MIXER_WIRELESS
+#if AMP_WIRELESS
 #include "pico/cyw43_arch.h"
 #endif
 #include "tusb.h"
@@ -48,7 +48,7 @@ int main(void) {
     stdio_init_all();
 
     bool loaded = settings_load();
-    hw_refresh_presence();   // provisional: all ADCs assumed fitted until scanned
+    hw_refresh_presence();   // the ADC count is a build setting
 
     control_init();          // mixer state -> engine targets
     engine_init();
@@ -62,10 +62,10 @@ int main(void) {
     // The PCM1808s start when SCKI starts and need 1024 SCKI + 8960/fs (~190 ms)
     // before their data is valid, so the ADC board scan runs from the main loop
     // once that has passed. Until then every ADC input is assumed fitted.
-    absolute_time_t adc_scan_at = make_timeout_time_ms(ADC_STARTUP_MS);
-    bool adc_scanned = false;
+    absolute_time_t adcs_ready_at = make_timeout_time_ms(ADC_STARTUP_MS);
+    bool adcs_ready = false;     // the ADCs have started: the DIR9001 may take over the clocks
 
-#if MIXER_WIRELESS
+#if AMP_WIRELESS
     // Wireless chip start-up takes ~1 s; audio is already running.
     bool wireless = cyw43_arch_init() == 0;
     if (wireless) {
@@ -93,26 +93,22 @@ int main(void) {
     for (;;) {
         tud_task();
         usb_audio_task();
-#if MIXER_WIRELESS
+#if AMP_WIRELESS
         if (wireless) {
             cyw43_arch_poll();
             net_task();
         }
 #endif
-        if (!adc_scanned && time_reached(adc_scan_at)) {
-            adc_scanned = true;
-            hw_detect_adcs();
-            mixer_apply();
-        }
+        if (!adcs_ready && time_reached(adcs_ready_at)) adcs_ready = true;
         ir_task();
         hdmi_task();
-        if (adc_scanned) spdif_task();
+        if (adcs_ready) spdif_task();
         console_task();
         control_task();
         settings_task();
         panel_task();
 
-#if MIXER_WIRELESS
+#if AMP_WIRELESS
         // Status LED: solid when WiFi is connected, slow blink otherwise.
         if (wireless && time_reached(next_led)) {
             next_led = make_timeout_time_ms(500);

@@ -5,11 +5,11 @@ all: run
 ENGINE_DEPS = ../src/audio_engine.c ../src/audio_engine.h ../src/spsc.h ../src/board_config.h ../src/i2s_pack.h \
 	../src/iec61937.h ../src/ac3.c ../src/ac3.h ../src/ac3_tables.inc
 # -fno-tree-vectorize: host gcc 12 crashes vectorising the AC-3 decoder.
-test_engine: test_engine.c $(ENGINE_DEPS) ac3_51.spdif
+test_engine: test_engine.c $(ENGINE_DEPS) ac3_51.spdif ac3_32k.spdif
 	$(CC) $(CFLAGS) -fno-tree-vectorize -o $@ test_engine.c -lm
 test_ac3: test_ac3.c ../src/ac3.c ../src/ac3.h ../src/ac3_tables.inc
 	$(CC) $(CFLAGS) -fno-tree-vectorize -o $@ test_ac3.c -lm
-test_resample: test_resample.c ../src/resample.c ../src/resample.h
+test_resample: test_resample.c ../src/resample.c ../src/resample.h ../src/resample_table.inc
 	$(CC) $(CFLAGS) -o $@ test_resample.c -lm
 # IEC 61937 test stream: Dolby Digital 5.1, 448 kbit/s, a tone per channel
 # (FL 500, FR 700, C 1000, LFE 60, SL 1500, SR 2100 Hz). Needs ffmpeg.
@@ -18,6 +18,12 @@ ac3_51.spdif:
 	  -f lavfi -i sine=f=500:d=1.5 -f lavfi -i sine=f=700:d=1.5 -f lavfi -i sine=f=1000:d=1.5 \
 	  -f lavfi -i sine=f=60:d=1.5 -f lavfi -i sine=f=1500:d=1.5 -f lavfi -i sine=f=2100:d=1.5 \
 	  -filter_complex "join=inputs=6:channel_layout=5.1(side):map=0.0-FL|1.0-FR|2.0-FC|3.0-LFE|4.0-SL|5.0-SR" -ar 48000 -c:a ac3 -b:a 448k -f spdif $@
+# Worst case for the lip-sync queue: the largest syncframes (640 kbit/s at 32 kHz, 3840 bytes).
+ac3_32k.spdif:
+	-ffmpeg -hide_banner -loglevel error -y \
+	  -f lavfi -i sine=f=500:d=1.5 -f lavfi -i sine=f=700:d=1.5 -f lavfi -i sine=f=1000:d=1.5 \
+	  -f lavfi -i sine=f=60:d=1.5 -f lavfi -i sine=f=1500:d=1.5 -f lavfi -i sine=f=2100:d=1.5 \
+	  -filter_complex "join=inputs=6:channel_layout=5.1(side):map=0.0-FL|1.0-FR|2.0-FC|3.0-LFE|4.0-SL|5.0-SR" -ar 32000 -c:a ac3 -b:a 640k -f spdif $@
 pio_dump: pio_dump.c ../src/i2s_programs.c ../src/i2s_programs.h
 	$(CC) $(CFLAGS) -I $(SDK)/src/rp2_common/hardware_pio/include -o $@ pio_dump.c ../src/i2s_programs.c
 test_usb_desc: test_usb_desc.c ../src/usb_descriptors.c ../src/usb_descriptors.h ../src/board_config.h
@@ -37,5 +43,5 @@ run: test_engine test_ac3 test_resample pio_dump test_usb_desc test_panel test_c
 	./test_usb_desc
 	python3 pio_sim.py
 clean:
-	rm -f test_engine test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec ac3_51.spdif
+	rm -f test_engine test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec ac3_51.spdif ac3_32k.spdif
 .PHONY: all run clean

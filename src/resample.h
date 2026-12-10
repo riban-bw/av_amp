@@ -21,8 +21,6 @@ typedef struct {
     float hist[2][2 * RS_TAPS_MAX];
 } rs_t;
 
-void rs_tables_init(void);      // design the prototype (once, uses libm)
-
 // Set up for fin -> fout (each 44100 or 48000; equal rates are not resampled
 // by the caller). Clears the history.
 void rs_setup(rs_t *r, uint32_t fin, uint32_t fout);

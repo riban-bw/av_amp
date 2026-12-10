@@ -47,7 +47,6 @@ static double run(uint32_t fin, uint32_t fout, double f, double *gain_db, uint32
 }
 
 int main(void) {
-    rs_tables_init();
     printf("resampler 44.1 <-> 48 kHz: tone SNR (residual after fitting the ideal sine), gain, length\n");
     static const double tones[] = { 100, 1000, 5000, 12000, 17000, 18500 };
     for (int dir = 0; dir < 2; dir++) {

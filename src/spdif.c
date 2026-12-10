@@ -73,6 +73,7 @@ static void switch_step(void) {
     // Settled: check the rate (a full window has passed during the settle time).
     uint32_t fs = rate_read();
     st.fs = fs ? snap_rate(fs) : 0;
+    mixer_set_fs(st.master ? st.fs : AUDIO_FS);
     if (st.master && !st.locked) {          // lost the signal while switching: go back
         begin_switch(false);
         return;
@@ -137,7 +138,10 @@ void spdif_task(void) {
         uint32_t fs = rate_read();
         if (fs) {
             fs = snap_rate(fs);
-            if (fs != st.fs) st.fs = fs;
+            if (fs != st.fs) {
+                st.fs = fs;
+                mixer_set_fs(fs);   // delays stay the same in ms
+            }
         }
         break;
     }
