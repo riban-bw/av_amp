@@ -1,0 +1,111 @@
+// Pico Mixer: boot sequence and core-0 super-loop.
+//
+// Boot order puts audio first: GPIO safe states -> settings -> converters ->
+// I2S + core-1 engine (audio running) -> ADC scan -> wireless -> USB -> IR/console
+// -> front panel.
+
+#include <stdio.h>
+#include <string.h>
+#include "pico/stdlib.h"
+#if MIXER_WIRELESS
+#include "pico/cyw43_arch.h"
+#endif
+#include "tusb.h"
+
+#include "board_config.h"
+#include "audio_engine.h"
+#include "i2s.h"
+#include "hw.h"
+#include "mixer.h"
+#include "control.h"
+#include "settings.h"
+#include "usb_audio.h"
+#include "console.h"
+#include "ir_nec.h"
+#include "net.h"
+#include "ble.h"
+#include "panel.h"
+
+static void gpio_safe_states(void) {
+    gpio_init(PIN_LCD_BL);
+    gpio_set_dir(PIN_LCD_BL, GPIO_OUT);
+    gpio_put(PIN_LCD_BL, LCD_BL_ACTIVE_LOW ? 1 : 0);   // backlight off until the first frame
+}
+
+int main(void) {
+    gpio_safe_states();
+    stdio_init_all();
+
+    bool loaded = settings_load();
+    hw_refresh_presence();   // provisional: all ADCs assumed fitted until scanned
+
+    control_init();          // mixer state -> engine targets
+    engine_init();
+    i2s_init();
+    i2s_start();
+    engine_launch_core1();
+    uint32_t audio_up_us = time_us_32();
+
+    printf("\n%s: audio engine started %lu us after boot, settings %s\n", DEVICE_NAME,
+           (unsigned long)audio_up_us, loaded ? "loaded" : "defaults");
+    // The rings hold 5.3 ms of audio; wait for one full pass, then look for ADCs.
+    sleep_ms(10);
+    hw_detect_adcs();
+    mixer_apply();
+
+#if MIXER_WIRELESS
+    // Wireless chip start-up takes ~1 s; audio is already running.
+    bool wireless = cyw43_arch_init() == 0;
+    if (wireless) {
+        net_init();
+        ble_init();
+    } else {
+        printf("wireless: init failed\n");
+    }
+#else
+    // Plain Pico 2: no wireless chip; the LED is on GP25.
+    gpio_init(PICO_DEFAULT_LED_PIN);
+    gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
+#endif
+
+    usb_audio_init();
+    ir_init();
+    console_init();
+    panel_init();            // display reset takes ~300 ms; audio is already running
+
+    absolute_time_t next_led = get_absolute_time();
+    bool led = false;
+
+    for (;;) {
+        tud_task();
+        usb_audio_task();
+#if MIXER_WIRELESS
+        if (wireless) {
+            cyw43_arch_poll();
+            net_task();
+        }
+#endif
+        ir_task();
+        console_task();
+        control_task();
+        settings_task();
+        panel_task();
+
+#if MIXER_WIRELESS
+        // Status LED: solid when WiFi is connected, slow blink otherwise.
+        if (wireless && time_reached(next_led)) {
+            next_led = make_timeout_time_ms(500);
+            const char *st = net_state_str();
+            led = strcmp(st, "connected") == 0 ? true : !led;
+            cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, led);
+        }
+#else
+        // Status LED: solid when the audio clock is running, fast blink if it is missing.
+        if (time_reached(next_led)) {
+            next_led = make_timeout_time_ms(250);
+            led = i2s_clock_present() ? true : !led;
+            gpio_put(PICO_DEFAULT_LED_PIN, led);
+        }
+#endif
+    }
+}

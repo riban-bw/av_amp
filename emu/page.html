@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<!-- Template: tools/make_emulator.py embeds the WebAssembly build and writes docs/emulator/index.html. Open that file, not this one. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pico Mixer front panel emulator</title>
+<style>
+  :root {
+    --bg: #eceae4; --ink: #1d1f22; --dim: #62666d; --line: #cfccc3; --card: #f7f6f2;
+    --pcb: #1e2a24; --acc: #2a6fdb;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .lede { color: var(--dim); margin: 0 0 24px; max-width: 760px; line-height: 1.5; }
+  .layout { display: flex; flex-direction: column; gap: 22px; }
+
+  /* The module */
+  .module {
+    width: 100%; max-width: 900px; padding: 26px 30px 22px; border-radius: 10px; background: var(--pcb);
+    box-shadow: 0 1px 0 #0003, 0 12px 30px #0002; display: flex; gap: 34px; align-items: center;
+    position: relative; margin: 0 auto;
+  }
+  .hole { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 3px #c9b77a; }
+  .bezel { background: #050607; padding: 12px 12px 26px; border-radius: 4px; box-shadow: inset 0 0 0 1px #2c3338; }
+  .bezel { flex: 0 1 664px; min-width: 0; }
+  canvas { display: block; width: 100%; max-width: 640px; aspect-ratio: 4 / 3; height: auto; background: #000; outline: none; }
+  canvas:focus-visible { box-shadow: 0 0 0 3px var(--acc); }
+  .controls { display: flex; flex-direction: column; align-items: center; gap: 26px; flex: 1; }
+  .knob-area { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .knob { width: clamp(96px, 16vw, 150px); height: auto; aspect-ratio: 1; touch-action: none; cursor: grab; user-select: none; }
+  .knob.down { cursor: grabbing; }
+  .knob .cap { transition: transform 0.05s linear; transform-origin: 75px 75px; }
+  .silk { color: #d8e3dc; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.85; }
+  .key {
+    width: 58px; height: 58px; border-radius: 8px; border: 0; cursor: pointer;
+    background: radial-gradient(circle at 50% 40%, #3a3f44, #1b1e21 70%); box-shadow: inset 0 0 0 4px #9aa3a9, 0 3px 0 #0006;
+  }
+  .key:active, .key.down { transform: translateY(2px); box-shadow: inset 0 0 0 4px #9aa3a9, 0 1px 0 #0006; }
+
+  .help { margin: 0 auto; width: 100%; max-width: 900px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 760px) { .help { grid-template-columns: 1fr; } .module { padding: 18px 14px; gap: 16px; flex-direction: column; } .bezel { flex: none; width: 100%; } .controls { flex-direction: row; justify-content: center; gap: 40px; } }
+  .help div { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: 14px; line-height: 1.5; }
+  .help b { display: block; margin-bottom: 4px; }
+  kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #fff; }
+
+  aside { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; width: 100%; max-width: 900px; margin: 0 auto; align-items: start; }
+  @media (max-width: 760px) { aside { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; font-size: 14px; }
+  .adcs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 4px 0 8px; }
+  .adcs label { display: flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--dim); gap: 2px; }
+  .log { font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; background: #15171a; color: #cfd6dc; border-radius: 6px;
+         padding: 8px 10px; height: 196px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
+  .log .cmd { color: #8fc3ff; }
+  .log .err { color: #ff8a80; }
+  form { display: flex; gap: 6px; margin-top: 8px; }
+  input[type=text] { flex: 1; font: 13px ui-monospace, Menlo, Consolas, monospace; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; min-width: 0; }
+  button.small { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  .note { font-size: 13px; color: var(--dim); line-height: 1.45; margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pico Mixer front panel</h1>
+  <p class="lede">A working emulator of the 2.4-inch ST7789 display and EC11 encoder module. The screen is drawn by the
+    firmware's own menu code, compiled to WebAssembly, and every change it makes goes through the same command
+    language as the web page, Bluetooth and the USB console. Audio is simulated.</p>
+
+  <div class="layout">
+        <div class="module" id="module">
+          <span class="hole" style="left:8px;top:8px"></span><span class="hole" style="right:8px;top:8px"></span>
+          <span class="hole" style="left:8px;bottom:8px"></span><span class="hole" style="right:8px;bottom:8px"></span>
+          <div class="bezel"><canvas id="lcd" width="320" height="240" tabindex="0" aria-label="Display. Use arrow keys to turn, Enter to press, Escape for back."></canvas></div>
+          <div class="controls">
+            <div class="knob-area">
+              <svg class="knob" id="knob" viewBox="0 0 150 150" aria-label="Encoder: drag or scroll to turn, click to press">
+                <defs>
+                  <radialGradient id="kg" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#4a5056"/><stop offset="1" stop-color="#16181b"/></radialGradient>
+                </defs>
+                <circle cx="75" cy="75" r="72" fill="#2a3530"/>
+                <g id="ticks"></g>
+                <g class="cap" id="cap">
+                  <circle cx="75" cy="75" r="56" fill="url(#kg)" stroke="#0b0c0d" stroke-width="2"/>
+                  <circle cx="75" cy="75" r="44" fill="none" stroke="#ffffff10" stroke-width="10" stroke-dasharray="2 4"/>
+                  <rect x="72" y="24" width="6" height="22" rx="3" fill="#e9ecef"/>
+                </g>
+              </svg>
+              <span class="silk">Encoder · push</span>
+            </div>
+            <div class="knob-area">
+              <button class="key" id="k0" aria-label="K0 key (back)"></button>
+              <span class="silk">K0 · back</span>
+            </div>
+          </div>
+        </div>
+      <div class="help">
+        <div><b>Encoder</b>Drag the knob around, or scroll over it or the screen. Click to press. Hold for 0.6 s to go back
+          (the fallback if the module only has one switch).</div>
+        <div><b>Keyboard</b>Click the screen, then <kbd>←</kbd> <kbd>→</kbd> or <kbd>↑</kbd> <kbd>↓</kbd> to turn,
+          <kbd>Enter</kbd> or <kbd>Space</kbd> to press, <kbd>Esc</kbd> or <kbd>Backspace</kbd> for K0. Hold
+          <kbd>Shift</kbd> to turn fast.</div>
+        <div><b>Screens</b>Home turns the main level; K0 mutes it. Press for the menu: inputs, buses, outputs, USB record
+          channels, routing grid, USB format, hardware, network and display. The backlight dims when idle
+          (try <code>display dim 1</code>); the first touch only wakes it.</div>
+      </div>
+
+    <aside>
+      <div class="card">
+        <h2>Simulated hardware</h2>
+        <div class="row" style="padding-bottom:0">PCM1808 boards fitted</div>
+        <div class="adcs" id="adcs"></div>
+        <div class="row"><label for="s7">Pico 2 W (WiFi + Bluetooth)</label><input type="checkbox" id="s7" data-k="7"></div>
+        <div class="row"><label for="s1">Clock from ADC 1</label><input type="checkbox" id="s1" data-k="1"></div>
+        <div class="row"><label for="s2">USB connected</label><input type="checkbox" id="s2" data-k="2"></div>
+        <div class="row"><label for="s3">USB streaming</label><input type="checkbox" id="s3" data-k="3"></div>
+        <div class="row"><label for="s4">WiFi link up</label><input type="checkbox" id="s4" data-k="4"></div>
+        <div class="row"><label for="s5">Bluetooth client</label><input type="checkbox" id="s5" data-k="5"></div>
+        <div class="row"><label for="s6">Test signals on inputs</label><input type="checkbox" id="s6" data-k="6"></div>
+      </div>
+      <div class="card">
+        <h2>Command console</h2>
+        <div class="log" id="log" aria-live="polite"></div>
+        <form id="cf"><input type="text" id="cmd" placeholder="e.g. in 1 gain -6" autocomplete="off" spellcheck="false"><button class="small">Send</button></form>
+        <p class="note">The menu's own commands appear here as it issues them. Try <code>help</code>, <code>state</code>, <code>out 1 src in3</code>.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script>
+const WASM_B64 = "@@WASM@@";
+const UI_ROTATE = 0, UI_PRESS = 1, UI_BACK = 2, UI_LONG = 3;
+const LONG_MS = 600, DEG_PER_DETENT = 18;   // EC11: 20 detents per turn
+
+const logEl = document.getElementById('log');
+function logLine(text, cls) {
+  const d = document.createElement('div');
+  if (cls) d.className = cls;
+  d.textContent = text;
+  logEl.appendChild(d);
+  while (logEl.childNodes.length > 300) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+let ex, mem, logBuf = '';
+const dec = new TextDecoder(), enc = new TextEncoder();
+if (WASM_B64.length < 100) {   // this is the template, not the built page
+  const msg = 'This is the emulator template. Build it with "python3 tools/make_emulator.py", then open docs/emulator/index.html.';
+  logLine(msg, 'err');
+  const c = document.getElementById('lcd').getContext('2d');
+  c.fillStyle = '#111'; c.fillRect(0, 0, 320, 240);
+  c.fillStyle = '#ff8a80'; c.font = '14px system-ui, sans-serif';
+  ['Template only: no firmware compiled in.', 'Run: python3 tools/make_emulator.py', 'Open: docs/emulator/index.html'].forEach((t, i) => c.fillText(t, 16, 90 + i * 24));
+  throw new Error(msg);
+}
+const bytes = Uint8Array.from(atob(WASM_B64), c => c.charCodeAt(0));
+
+WebAssembly.instantiate(bytes, { env: {
+  js_log(p, n) {
+    logBuf += dec.decode(new Uint8Array(mem.buffer, p, n));
+    let i;
+    while ((i = logBuf.indexOf('\n')) >= 0) { emitLog(logBuf.slice(0, i)); logBuf = logBuf.slice(i + 1); }
+    if (logBuf.startsWith('ok') || logBuf.startsWith('err')) { emitLog(logBuf); logBuf = ''; }
+  },
+  js_random: Math.random, powf: Math.pow, cosf: Math.cos, sinf: Math.sin, log10f: Math.log10,
+}}).then(({ instance }) => {
+  ex = instance.exports;
+  mem = ex.memory;
+  ex.emu_init();
+  setupHardware();
+  requestAnimationFrame(frame);
+});
+
+function emitLog(line) {
+  if (line.startsWith('> ')) logLine(line, 'cmd');
+  else logLine(line, line.startsWith('err') ? 'err' : '');
+}
+
+// ---- display ----
+const cv = document.getElementById('lcd'), ctx = cv.getContext('2d');
+const img = ctx.createImageData(320, 240);
+const t0 = performance.now();
+const now = () => Math.floor(performance.now() - t0) + 1000;
+function frame() {
+  ex.emu_frame(now());
+  const fb = new Uint16Array(mem.buffer, ex.emu_fb(), 320 * 240), d = img.data;
+  for (let i = 0, o = 0; i < fb.length; i++, o += 4) {
+    const v = fb[i];
+    d[o] = (v >> 8) & 0xF8 | (v >> 13);
+    d[o + 1] = (v >> 3) & 0xFC | ((v >> 9) & 3);
+    d[o + 2] = (v << 3) & 0xF8 | ((v >> 2) & 7);
+    d[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const bl = ex.emu_backlight(now());
+  if (bl !== lastBl) { lastBl = bl; cv.style.filter = `brightness(${(0.1 + 0.9 * bl / 100).toFixed(3)})`; }
+  checkLong();
+  requestAnimationFrame(frame);
+}
+let lastBl = -1;
+const ev = (k, v = 0) => ex && ex.emu_event(k, v, now());
+
+// ---- encoder ----
+const knob = document.getElementById('knob'), cap = document.getElementById('cap');
+const ticks = document.getElementById('ticks');
+for (let i = 0; i < 20; i++) {
+  const a = i * DEG_PER_DETENT * Math.PI / 180;
+  const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  l.setAttribute('x1', 75 + 62 * Math.sin(a)); l.setAttribute('y1', 75 - 62 * Math.cos(a));
+  l.setAttribute('x2', 75 + 68 * Math.sin(a)); l.setAttribute('y2', 75 - 68 * Math.cos(a));
+  l.setAttribute('stroke', '#7f9a8c'); l.setAttribute('stroke-width', 2);
+  ticks.appendChild(l);
+}
+let capAngle = 0;
+function turn(detents) {
+  if (!detents) return;
+  capAngle += detents * DEG_PER_DETENT;
+  cap.style.transform = `rotate(${capAngle}deg)`;
+  ev(UI_ROTATE, detents);
+}
+
+let drag = null, pressStart = 0, longSent = false, pressing = false;
+function angleOf(e) {
+  const r = knob.getBoundingClientRect();
+  return Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2))) * 180 / Math.PI;
+}
+knob.addEventListener('pointerdown', e => {
+  knob.setPointerCapture(e.pointerId);
+  knob.classList.add('down');
+  drag = { last: angleOf(e), acc: 0, moved: false };
+  pressStart = performance.now(); longSent = false; pressing = true;
+});
+knob.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const a = angleOf(e);
+  let d = a - drag.last;
+  if (d > 180) d -= 360;
+  if (d < -180) d += 360;
+  drag.last = a;
+  drag.acc += d;
+  const n = Math.trunc(drag.acc / DEG_PER_DETENT);
+  if (n) { drag.acc -= n * DEG_PER_DETENT; drag.moved = true; pressing = false; turn(n); }
+});
+function endPress() {
+  if (!drag) return;
+  knob.classList.remove('down');
+  if (pressing && !longSent && !drag.moved) ev(UI_PRESS);
+  drag = null; pressing = false;
+}
+knob.addEventListener('pointerup', endPress);
+knob.addEventListener('pointercancel', () => { drag = null; pressing = false; knob.classList.remove('down'); });
+function checkLong() {
+  if (pressing && !longSent && performance.now() - pressStart >= LONG_MS) { longSent = true; ev(UI_LONG); }
+  if (keyHeld && !keyLong && performance.now() - keyHeld >= LONG_MS) { keyLong = true; ev(UI_LONG); }
+}
+
+let wheelAcc = 0;
+function onWheel(e) {
+  e.preventDefault();
+  wheelAcc += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  const n = Math.trunc(wheelAcc / 60);
+  if (n) { wheelAcc -= n * 60; turn(-n); }
+}
+knob.addEventListener('wheel', onWheel, { passive: false });
+cv.addEventListener('wheel', onWheel, { passive: false });
+
+// ---- K0 ----
+const k0 = document.getElementById('k0');
+k0.addEventListener('click', () => ev(UI_BACK));
+
+// ---- keyboard ----
+let keyHeld = 0, keyLong = false;
+cv.addEventListener('keydown', e => {
+  const fast = e.shiftKey ? 4 : 1;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { turn(fast); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { turn(-fast); e.preventDefault(); }
+  else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    if (!e.repeat) { keyHeld = performance.now(); keyLong = false; }
+  } else if (e.key === 'Escape' || e.key === 'Backspace') {
+    e.preventDefault();
+    k0.classList.add('down'); setTimeout(() => k0.classList.remove('down'), 120);
+    ev(UI_BACK);
+  }
+});
+cv.addEventListener('keyup', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && keyHeld) {
+    if (!keyLong) ev(UI_PRESS);
+    keyHeld = 0;
+  }
+});
+cv.addEventListener('pointerdown', () => cv.focus());
+
+// ---- simulated hardware ----
+function setupHardware() {
+  const adcs = document.getElementById('adcs');
+  for (let n = 0; n < 8; n++) {
+    const l = document.createElement('label');
+    const c = document.createElement('input');
+    c.type = 'checkbox';
+    c.checked = (ex.emu_get(0) >> n) & 1;
+    c.setAttribute('aria-label', `ADC board ${n + 1}`);
+    c.addEventListener('change', () => {
+      let m = 0;
+      adcs.querySelectorAll('input').forEach((x, i) => { if (x.checked) m |= 1 << i; });
+      ex.emu_set(0, m);
+    });
+    l.append(c, `${n + 1}`);
+    adcs.appendChild(l);
+  }
+  document.querySelectorAll('input[data-k]').forEach(c => {
+    const k = +c.dataset.k;
+    c.checked = !!ex.emu_get(k);
+    c.addEventListener('change', () => ex.emu_set(k, c.checked ? 1 : 0));
+  });
+}
+
+// ---- console ----
+document.getElementById('cf').addEventListener('submit', e => {
+  e.preventDefault();
+  const inp = document.getElementById('cmd');
+  const line = inp.value.trim();
+  if (!line || !ex) return;
+  const b = enc.encode(line.slice(0, 500));
+  const p = ex.emu_io();
+  new Uint8Array(mem.buffer, p, b.length + 1).set([...b, 0]);
+  const n = ex.emu_exec();
+  logLine('> ' + line, 'cmd');
+  const reply = dec.decode(new Uint8Array(mem.buffer, ex.emu_reply(), n));
+  logLine(reply, reply.startsWith('err') ? 'err' : '');
+  inp.value = '';
+});
+</script>
+</body>
+</html>

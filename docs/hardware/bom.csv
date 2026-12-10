@@ -1,0 +1,74 @@
+Group,Reference,Qty,Description,Example part,Notes
+Modules,A1,1,"Raspberry Pi Pico 2 W, or Pico 2 without wireless",Raspberry Pi Pico 2 W / Pico 2,"Plugs into two 1×20 sockets on the main board. A plain Pico 2 needs the pico2 firmware build and has no WiFi, Bluetooth or web page"
+Modules,M1–M8,8,PCM1808 stereo ADC module,"PCM1808 breakout (6-pin data, 6-pin config, 3-pin audio)",M1 is the clock master
+Modules,M9–M16,8,PCM5102A stereo DAC module,"PCM5102A breakout (6-pin data, 6-pin config, 3-pin audio)","Clear any solder bridge that fixes FMT, XSMT, DEMP or FLT"
+Modules,A2,1,"TPA3118 stereo class-D amplifier board, 2 × 30 W, 12–24 V",TPA3118D2 2 × 30 W board,"Fed from the Out 1/2 sockets, in parallel with the line output. Set its gain to 20 dB if it has a gain jumper"
+Modules,PS2,1,"Buck converter module, adjustable, 3 A",LM2596 adjustable module,24 V → 5.15 V for the mixer; set the voltage before connecting
+Modules,M17,1,"2.4 in 320 × 240 TFT (ST7789, SPI) with EC11 rotary encoder and key","2.4 in TFT + EC11 combination module, 12-pin 0.1 in header","Front panel: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, KO"
+Main board: ICs,U1,1,"3.3 V LDO regulator, 800 mA, TO-220",ST LD1117V33,"3V3_A for converters, buffers, oscillator"
+Main board: ICs,U2–U6,5,"Octal bus transceiver, 74LVC245A, DIP-20",TI SN74LVC245AN,"Clock distribution; DIR (pin 1) to 3V3_A, OE (pin 19) to GND"
+Main board: ICs,X1,1,"24.576 MHz oscillator, 3.3 V HCMOS output, DIP-8 or DIP-14 can",any 3.3 V HCMOS 24.576 MHz oscillator,512 fs for every PCM1808 SCKI
+Main board: ICs,D1,1,"Schottky diode, 1 A",1N5819,"+5V → Pico VSYS, so USB and the supply can both be connected"
+Main board: ICs,D2,1,Small-signal diode,1N4148,Discharges C17 at power-off so the DACs mute before the supply falls
+Main board: ICs,Q1,1,"PNP transistor, 200 mA, TO-92",2N3906,"Backlight switch, PWM from GP21"
+Main board: ICs,F1,1,"Fuse 5 A slow-blow, 5 × 20 mm, with PCB fuse clips or a panel holder",,In the +24V input
+Main board: ICs,F2,1,"Resettable fuse (PPTC), 1.0–1.1 A hold, radial","Bourns MF-R110 or RXEF100 (1.0 A hold, 2.0 A trip)","+5V rail after PS2. Order by hold current: check the RXEF marking reads 100, not 050 or 200"
+Main board: ICs,U7,1,"Dual comparator, LM393, DIP-8",TI LM393P,Speaker relay timer and supply monitor
+Main board: ICs,Q2,1,"NPN transistor, 500 mA, TO-92",BC337,Relay driver
+Main board: ICs,D3,1,"Zener diode 5.1 V, 500 mW",BZX79-C5V1,U7 reference
+Main board: ICs,D4,1,Small-signal diode,1N4148,Relay coil flyback
+Main board: ICs,K1,1,"Relay DPDT, 24 V coil, contacts ≥ 5 A",Omron G2RL-2 DC24,Speaker outputs; closes about 1 s after power-up
+Main board: passives,RN1–RN10,10,"Resistor network, 4 × 47 Ω isolated, SIP-8",Bourns 4308R-102-470,Series termination on every buffered clock output
+Main board: passives,"RN11, RN12",2,"Resistor network, 4 × 33 Ω isolated, SIP-8",Bourns 4308R-102-330,Series termination on the Pico's DAC data outputs
+Main board: passives,R1,1,"Resistor 100 kΩ, 1/4 W",,XSMT power-on delay with C17 (DACs un-mute about 120 ms after power-up)
+Main board: passives,R2,1,"Resistor 100 Ω, 1/4 W",,IR receiver supply filter
+Main board: passives,"R3–R6, R8, R12",6,"Resistor 10 kΩ, 1/4 W",,"Display reset, encoder pull-ups, PUSH ladder leg, KEYS pull-up, Q1 base-emitter"
+Main board: passives,R14,1,"Resistor 100 kΩ, 1/4 W",,Supply monitor divider
+Main board: passives,R15,1,"Resistor 33 kΩ, 1/4 W",,Supply monitor divider
+Main board: passives,"R16, R18",2,"Resistor 1 MΩ, 1/4 W",,Supply monitor hysteresis; relay delay
+Main board: passives,"R17, R20",2,"Resistor 10 kΩ, 1/4 W",,Zener feed; comparator output pull-up
+Main board: passives,R19,1,"Resistor 330 kΩ, 1/4 W",,Relay delay
+Main board: passives,R21,1,"Resistor 22 kΩ, 1/4 W",,Q2 base
+Main board: passives,"R11, R13",2,"Resistor 1 kΩ, 1/4 W",,Q1 base; BLK pull-down (overrides any pull-up on the module)
+Main board: passives,R7,1,"Resistor 33 kΩ, 1/4 W",,KO ladder leg
+Main board: passives,"R9, R10",2,"Resistor 33 Ω, 1/4 W",,Series termination on display SCK and data
+Main board: passives,C1,1,"Capacitor 470 µF 10 V, electrolytic",,+5V bulk
+Main board: passives,"C2, C3",2,"Capacitor 10 µF 16 V, electrolytic",,U1 input and output (LD1117 needs ≥ 10 µF on the output)
+Main board: passives,C4,1,"Capacitor 47 µF 10 V, electrolytic",,3V3_A bulk near the buffers
+Main board: passives,C5–C11,7,"Capacitor 100 nF, ceramic",,"One per U2–U6, X1, U1 output"
+Main board: passives,C12,1,"Capacitor 4.7 µF, ceramic or electrolytic",,IR receiver supply filter
+Main board: passives,C13,1,"Capacitor 1 µF, ceramic",,Display power-on reset
+Main board: passives,"C14, C15",2,"Capacitor 10 nF, ceramic",,Encoder A and B debounce
+Main board: passives,C16,1,"Capacitor 100 nF, ceramic",,KEYS node filter
+Main board: passives,C17,1,"Capacitor 1 µF, ceramic",,XSMT power-on delay
+Main board: passives,"C18, C20",2,"Capacitor 100 nF, ceramic",,Supply monitor filter; U7 decoupling
+Main board: passives,C19,1,"Capacitor 2.2 µF, ceramic or film",,Relay delay (about 1 s)
+Main board: passives,C21,1,"Capacitor 470 µF 35 V, electrolytic",,+24V bulk
+Main board: passives,L1,1,"Inductor 22 µH, 2 A, radial",,Filters PS2's switching ripple off the +5V rail
+Main board: connectors,J1–J32,32,"JST XH 6-pin header, vertical",JST B6B-XH-A,"J1–J8 ADC data, J9–J16 ADC config, J17–J24 DAC data, J25–J32 DAC config"
+Main board: connectors,"J33, J38",2,"Screw terminal 2-way, 5.08 mm, 10 A",,24 V in; amplifier power
+Main board: connectors,"J39, J40",2,"Screw terminal 4-way, 5.08 mm, 10 A",,Amplifier outputs in; speakers out
+Main board: connectors,J34,1,"JST XH 3-pin header, vertical",JST B3B-XH-A,IR receiver
+Main board: connectors,J37,1,"JST XH 12-pin header, vertical",JST B12B-XH-A,Front-panel display and encoder
+Main board: connectors,"JP1, JP2",2,"Pin header 1×3, 0.1 in",,ADC 1 MD0 and MD1 select
+Main board: connectors,,2,"Jumper shunt, 0.1 in",,For JP1 and JP2
+Main board: connectors,,2,"Female header 1×20, 0.1 in",,Pico socket
+Main board: connectors,,5,IC socket DIP-20,,For U2–U6
+Main board: connectors,,1,"Prototype board, plated through, 160 × 100 mm or larger",,Or a custom PCB
+On the modules,"P1, P2",32,"JST XH 6-pin header, vertical",JST B6B-XH-A,"Two per module, soldered into the 6-pin header holes, pin 1 at the first-listed pin"
+On the modules,P4,1,"JST XH 12-pin header, vertical",JST B12B-XH-A,"On M17 in place of its pin header; if the pins are already fitted, use a 12-way Dupont lead for W51 instead"
+On the modules,P3,16,"JST XH 3-pin header, vertical",JST B3B-XH-A,"One per module, audio header"
+Cables and panel,W1–W32,32,"JST XH 6-way cable, housings both ends, same side (pin 1 to pin 1), 20 cm",,Data and config cables
+Cables and panel,W33–W48,16,"JST XH 3-way lead, one housing, 20 cm",,Audio: wired to RCA sockets
+Cables and panel,W49,1,"JST XH 3-way lead, one housing, 20 cm",,Wired to the IR receiver
+Cables and panel,W50,1,"2-core lead, 18 AWG (0.75 mm²)",,DC jack to J33
+Cables and panel,W52,1,"2-core lead, 18 AWG",,J38 to the amplifier's power terminals
+Cables and panel,W53,1,"4-core lead, 18 AWG",,Amplifier speaker terminals to J39
+Cables and panel,W54,1,"Audio lead, 3-core screened or twisted, to the amplifier's input connector",,"Soldered to the Out 1/2 RCA sockets' tags (L tip, R tip, sleeve) and run to A2's input"
+Cables and panel,,4,"Speaker binding post (2 red, 2 black)",,Wired from J40 with 18 AWG
+Cables and panel,W51,1,"JST XH 12-way cable, housings both ends, same side, 20 cm",,Main board J37 to the front-panel module
+Cables and panel,,16,"RCA panel socket, insulated from the panel, white",,"Left channel: 8 inputs, 8 outputs"
+Cables and panel,,16,"RCA panel socket, insulated from the panel, red",,"Right channel: 8 inputs, 8 outputs"
+Cables and panel,J36,1,"DC power jack, panel, 5.5 × 2.5 mm, rated 5 A",,
+Cables and panel,IR1,1,"IR receiver, 38 kHz",Vishay TSOP38238,Front panel
+Power,PS1,1,"Power supply 24 V 4 A (96 W) or more, 5.5 × 2.5 mm plug, centre positive",,Mixer ≈ 0.2 A; amplifier up to ≈ 2.9 A

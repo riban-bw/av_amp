@@ -1,0 +1,22 @@
+// One text command language shared by the USB console, HTTP, BLE and the front panel, plus IR actions.
+#pragma once
+
+#include <stddef.h>
+#include <stdbool.h>
+#include "ir_nec.h"
+
+void control_init(void);                         // push mixer state to the engine
+void control_task(void);                         // meter ballistics etc.
+
+// Execute one command line. The reply is always NUL-terminated (truncated if needed).
+void control_exec(const char *line, char *reply, size_t cap);
+
+// Infrared actions. `repeat` is true for NEC repeat frames (key held).
+void control_action(ir_action_t a, bool repeat);
+
+// Displayed meter level in dBFS (-90 = silence). kind: 0 = input, 1 = bus channel, 2 = output.
+float control_meter_db(int kind, int idx);
+
+// JSON documents used by the web UI.
+size_t control_state_json(char *buf, size_t cap);
+size_t control_meters_json(char *buf, size_t cap);

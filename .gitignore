@@ -1,0 +1,10 @@
+# CMake build trees
+build/
+build-*/
+# Host test binaries (make -C test)
+test/test_engine
+test/test_panel
+test/test_usb_desc
+test/pio_dump
+__pycache__/
+*.pyc

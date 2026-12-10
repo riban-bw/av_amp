@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pico Mixer</title>
+<style>
+:root{--bg:#15171a;--panel:#1f2226;--line:#2c3036;--text:#e6e8eb;--dim:#8b929b;--acc:#4ea1ff;--mute:#e5534b;--ok:#3fb950;--warn:#d29922}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2;flex-wrap:wrap}
+header h1{font-size:16px;margin:0}
+#status{color:var(--dim);font-size:12px;flex:1}
+nav button{background:none;border:0;color:var(--dim);padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit}
+nav button.on{background:var(--panel);color:var(--text)}
+main{padding:10px 14px;max-width:1100px;margin:0 auto}
+.row{display:grid;grid-template-columns:110px 1fr 56px 40px 120px auto;gap:10px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line)}
+.row.sel{background:#1b2a3d}
+.row.absent{display:none}
+.showall .row.absent{display:grid;opacity:.45}
+.name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:text}
+.fader{display:grid;gap:3px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.meter{height:5px;background:var(--line);border-radius:3px;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok) 70%,var(--warn) 88%,var(--mute) 97%)}
+.db{font-variant-numeric:tabular-nums;color:var(--dim);text-align:right;font-size:12px}
+button.t{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:6px;padding:4px 8px;cursor:pointer;font:inherit;font-size:12px}
+button.t.m.on{background:var(--mute);border-color:var(--mute)}
+button.t.s.on{background:var(--acc);border-color:var(--acc);color:#000}
+.sends{display:flex;gap:4px}
+select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px}
+.card{background:var(--panel);border-radius:10px;padding:12px;margin:10px 0}
+.card label{display:block;color:var(--dim);font-size:12px;margin-top:8px}
+.card input[type=text],.card input[type=password]{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px;width:100%;max-width:320px}
+pre{white-space:pre-wrap;color:var(--dim);font-size:12px}
+.tools{display:flex;gap:10px;align-items:center;color:var(--dim);font-size:12px;margin-bottom:6px}
+@media(max-width:700px){.row{grid-template-columns:80px 1fr 48px 36px}.row .pan,.row .sends,.row .srcsel{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Pico Mixer</h1>
+  <span id="status">connecting…</span>
+  <nav>
+    <button data-tab="in" class="on">Inputs</button>
+    <button data-tab="bus">Buses</button>
+    <button data-tab="out">Outputs</button>
+    <button data-tab="usb">USB</button>
+    <button data-tab="set">Settings</button>
+  </nav>
+</header>
+<main>
+  <div class="tools"><label><input type="checkbox" id="showall"> show channels not fitted</label></div>
+  <section id="tab-in"></section>
+  <section id="tab-bus" hidden></section>
+  <section id="tab-out" hidden></section>
+  <section id="tab-usb" hidden></section>
+  <section id="tab-set" hidden>
+    <div class="card"><b>WiFi</b>
+      <label>Network name</label><input type="text" id="ssid">
+      <label>Password</label><input type="password" id="pass">
+      <p><button class="t" id="wifi-save">Connect</button> <span id="wifi-msg" class="db"></span></p>
+    </div>
+    <div class="card"><b>Infrared remote</b>
+      <label>Learn a key for</label>
+      <select id="ir-act"></select> <button class="t" id="ir-learn">Learn</button>
+      <pre id="ir-list"></pre>
+    </div>
+    <div class="card"><b>Converter boards</b>
+      <label>PCM5102A DAC boards fitted (on DAC data lines 1..n)</label>
+      <select id="dacs"></select>
+      <p><button class="t" id="rescan">Rescan ADCs</button></p>
+      <pre id="hw"></pre>
+    </div>
+    <div class="card"><b>USB audio</b>
+      <label>Record channels (to computer; 0 = none)</label><select id="usb-rec"></select>
+      <label>Playback channels (from computer; 0 = none)</label><select id="usb-play"></select>
+      <label>Sample size</label><select id="usb-bits"><option value="24">24-bit</option><option value="16">16-bit</option></select>
+      <p><button class="t" id="usb-apply">Apply (USB reconnects)</button> <span id="usb-msg" class="db"></span></p>
+    </div>
+    <div class="card"><b>Front panel</b>
+      <label>Backlight brightness <span id="bl-v" class="db"></span></label>
+      <input type="range" id="bl" min="5" max="100" step="5" style="width:100%;max-width:320px">
+      <label>Dim when untouched for</label>
+      <select id="dim"><option value="0">never</option><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select>
+    </div>
+    <div class="card"><b>Device</b>
+      <p><button class="t" id="save">Save now</button> <button class="t" id="defaults">Factory defaults</button> <button class="t" id="reboot">Reboot</button></p>
+    </div>
+    <div class="card"><b>Command</b>
+      <label>Any console command (try "help")</label>
+      <input type="text" id="cmd"><pre id="cmd-out"></pre>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+let S=null, building=false;
+const BUSES=["main","aux1","aux2","aux3"];
+const IR_ACTS=["master_up","master_down","master_mute","sel_prev","sel_next","sel_up","sel_down","sel_mute","sel_master","sel_1","sel_2","sel_3","sel_4","sel_5","sel_6","sel_7","sel_8","sel_9"];
+
+async function cmd(c){
+  try{const r=await fetch("/api/cmd?c="+encodeURIComponent(c));return await r.json();}
+  catch(e){return {ok:false,reply:"offline"};}
+}
+// Coalesce rapid slider moves into one request per 60 ms per control.
+const pending={};
+function send(key,c){
+  if(pending[key]){pending[key].c=c;return;}
+  pending[key]={c};
+  setTimeout(async()=>{const p=pending[key];delete pending[key];await cmd(p.c);},60);
+}
+const fmt=v=>v<=-80?"-∞":(v>0?"+":"")+v.toFixed(1);
+const el=(tag,attrs={},kids=[])=>{const e=document.createElement(tag);for(const k in attrs){if(k==="class")e.className=attrs[k];else if(k.startsWith("on"))e.addEventListener(k.slice(2),attrs[k]);else e.setAttribute(k,attrs[k]);}for(const k of [].concat(kids))e.append(k);return e;};
+
+function fader(get,min,max,onset){
+  const db=el("span",{class:"db"},fmt(get()));
+  const r=el("input",{type:"range",min,max,step:"0.5",value:String(get())});
+  r.addEventListener("input",()=>{const v=parseFloat(r.value);db.textContent=fmt(v);onset(v<=-80?"off":v.toFixed(1));});
+  return {r,db};
+}
+function toggle(cls,label,on,onclick){
+  const b=el("button",{class:"t "+cls+(on?" on":"")},label);
+  b.addEventListener("click",()=>{b.classList.toggle("on");onclick(b.classList.contains("on"));});
+  return b;
+}
+function renamer(span,prefix){
+  span.title="click to rename";
+  span.addEventListener("click",()=>{const n=prompt("Name",span.textContent);if(n){span.textContent=n.slice(0,11);cmd(prefix+" name "+n);}});
+}
+
+function buildInputs(){
+  const box=$("#tab-in");box.textContent="";
+  S.in.forEach((c,i)=>{
+    const n=i+1,base="in "+n;
+    const name=el("span",{class:"name"},(c.usb?"🖧 ":"")+c.name);renamer(name,base);
+    const m=el("div",{class:"meter"},el("i",{id:"mi"+i}));
+    const f=fader(()=>c.gain,-80,24,v=>send(base+"g",base+" gain "+v));
+    const pan=el("input",{type:"range",min:-100,max:100,step:5,value:c.pan,class:"pan",title:"pan"});
+    pan.addEventListener("input",()=>send(base+"p",base+" pan "+pan.value));
+    pan.addEventListener("dblclick",()=>{pan.value=0;cmd(base+" pan 0");});
+    const sends=el("div",{class:"sends"},BUSES.map((b,k)=>toggle("s",S.bus[k].name,c.sends[k].on,on=>cmd(base+" send "+b+" "+(on?"on":"off")))));
+    // Centre extraction: one setting per input pair, shown on the pair's first input.
+    if(i%2===0&&S.in[i+1]&&!!S.in[i+1].usb===!!c.usb){
+      const cm=el("select",{class:"srcsel",title:"Centre of inputs "+n+"/"+(n+1)+": route it from an output's source list"});
+      [["off","centre off"],["sum","centre: L+R"],["extract","centre: extract"]].forEach(([v,t])=>{const o=el("option",{value:v},t);if(c.ctr.mode===v)o.selected=true;cm.append(o);});
+      cm.addEventListener("change",()=>cmd("centre "+n+" "+cm.value));
+      sends.append(cm);
+      if(c.ctr.mode!=="off"){
+        const rm=el("select",{class:"srcsel",title:"How much of the centre to take out of L and R"});
+        [0,50,100].forEach(v=>{const o=el("option",{value:v},v?("remove "+v+"% from L/R"):"keep L/R");if(c.ctr.remove===v)o.selected=true;rm.append(o);});
+        if(![0,50,100].includes(c.ctr.remove)){const o=el("option",{value:c.ctr.remove},"remove "+c.ctr.remove+"% from L/R");o.selected=true;rm.append(o);}
+        rm.addEventListener("change",()=>cmd("centre "+n+" remove "+rm.value));
+        sends.append(rm);
+      }
+    }
+    const row=el("div",{class:"row"+(c.present?"":" absent")+(S.sel===n?" sel":""),id:"rin"+i},[
+      name, el("div",{class:"fader"},[f.r,m]), f.db,
+      toggle("m","M",c.mute,on=>cmd(base+" mute "+(on?"on":"off"))),
+      pan, sends]);
+    box.append(row);
+  });
+}
+function buildBuses(){
+  const box=$("#tab-bus");box.textContent="";
+  S.bus.forEach((b,k)=>{
+    const base="bus "+b.id;
+    const name=el("span",{class:"name"},b.name);renamer(name,base);
+    const f=fader(()=>b.gain,-80,12,v=>send(base+"g",base+" gain "+v));
+    const meters=el("div",{class:"fader"},[f.r,el("div",{class:"meter"},el("i",{id:"mb"+(2*k)})),el("div",{class:"meter"},el("i",{id:"mb"+(2*k+1)}))]);
+    box.append(el("div",{class:"row"},[name,meters,f.db,toggle("m","M",b.mute,on=>cmd(base+" mute "+(on?"on":"off"))),el("span"),el("span")]));
+  });
+}
+function srcOptions(cur){
+  const opts=[["none","—"]];
+  S.bus.forEach(b=>{opts.push([b.id+".l",b.name+" L"]);opts.push([b.id+".r",b.name+" R"]);});
+  S.in.forEach((c,i)=>{if(c.present)opts.push(["in"+(i+1),"Direct: "+c.name]);});
+  S.in.forEach((c,i)=>{if(i%2===0&&c.present&&c.ctr&&c.ctr.mode!=="off")opts.push(["ctr"+(i+1)+"/"+(i+2),"Centre: "+c.name+"/"+S.in[i+1].name]);});
+  const s=el("select",{class:"srcsel"});
+  for(const [v,t] of opts){const o=el("option",{value:v},t);if(v===cur)o.selected=true;s.append(o);}
+  return s;
+}
+function buildOuts(list,tab,kind,mid){
+  const box=$(tab);box.textContent="";
+  list.forEach((o,i)=>{
+    const base=kind+" "+o.n;
+    const name=el("span",{class:"name"},o.name);renamer(name,base);
+    const f=fader(()=>o.gain,-80,12,v=>send(base+"g",base+" gain "+v));
+    const sel=srcOptions(o.src);sel.addEventListener("change",()=>cmd(base+" src "+sel.value));
+    const lim=el("select",{class:"srcsel",title:"Output limit (ceiling)"});
+    [0,-1,-3,-6,-10,-12,-20,-30,-40].forEach(v=>{const op=el("option",{value:v},v?("limit "+v+" dB"):"no limit");if(Math.round(o.limit||0)===v)op.selected=true;lim.append(op);});
+    lim.addEventListener("change",()=>cmd(base+" limit "+(+lim.value?lim.value:"off")));
+    box.append(el("div",{class:"row"+(o.present?"":" absent")},[name,el("div",{class:"fader"},[f.r,el("div",{class:"meter"},el("i",{id:mid+i}))]),f.db,
+      toggle("m","M",o.mute,on=>cmd(base+" mute "+(on?"on":"off"))),sel,lim]));
+  });
+}
+async function loadState(){
+  try{
+    const r=await fetch("/api/state");const s=await r.json();
+    const sig=JSON.stringify([s.in,s.bus,s.out,s.usb,s.sel]);
+    if(!S||sig!==S._sig){S=s;S._sig=sig;if(!document.activeElement||document.activeElement.type!=="range")rebuild();}
+    else S.status=s.status;
+    const st=s.status;
+    $("#status").textContent=`${s.fs/1000} kHz · CPU ${st.cpu}% · late ${st.late} · clip ${st.clipped} · USB ${st.usb.mounted?(st.usb.play||st.usb.rec?"streaming":"connected"):"—"} · WiFi ${st.wifi.state} ${st.wifi.ip!=="-"?st.wifi.ip:""} · BLE ${st.ble?"connected":"idle"}`;
+  }catch(e){$("#status").textContent="offline";}
+}
+function rebuild(){buildInputs();buildBuses();buildOuts(S.out,"#tab-out","out","mo");buildOuts(S.usb,"#tab-usb","usb","mu");}
+const pct=db=>Math.max(0,Math.min(100,(db+60)/60*100));
+async function loadMeters(){
+  try{
+    const m=await (await fetch("/api/meters")).json();
+    const put=(arr,p)=>arr.forEach((v,i)=>{const e=document.getElementById(p+i);if(e)e.style.width=pct(v)+"%";});
+    put(m.in,"mi");put(m.bus,"mb");put(m.out,"mo");put(m.usb,"mu");
+  }catch(e){}
+}
+document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
+  document.querySelectorAll("main section").forEach(s=>s.hidden=s.id!=="tab-"+b.dataset.tab);
+  if(b.dataset.tab==="set")loadSettings();
+}));
+$("#showall").addEventListener("change",e=>document.body.classList.toggle("showall",e.target.checked));
+IR_ACTS.forEach(a=>$("#ir-act").append(el("option",{value:a},a.replace("_"," "))));
+async function loadSettings(){
+  $("#ir-list").textContent=(await cmd("ir list")).reply.split(" ").join("\n");
+  $("#hw").textContent=(await cmd("hw")).reply.replace(/^ok /,"").split(" ").join("\n");
+  const r=await fetch("/api/state");const s=await r.json();
+  const fill=(id,max,v)=>{const e=$(id);e.textContent="";for(let i=0;i<=max;i++)e.append(el("option",{value:i},String(i)));e.value=v;};
+  fill("#dacs",8,s.hw.dacs);
+  fill("#usb-rec",s.usbcfg.rec_max,s.usbcfg.rec);
+  fill("#usb-play",s.usbcfg.play_max,s.usbcfg.play);
+  $("#usb-bits").value=s.usbcfg.bits;
+  if(s.display){$("#bl").value=s.display.brightness;$("#bl-v").textContent=s.display.brightness+" %";$("#dim").value=s.display.dim;}
+  $("#usb-msg").textContent=(await cmd("usbcfg")).reply.replace(/^ok /,"");
+}
+$("#dacs").addEventListener("change",async e=>{await cmd("hw dacs "+e.target.value);S=null;loadState();loadSettings();});
+$("#bl").addEventListener("input",e=>$("#bl-v").textContent=e.target.value+" %");
+$("#bl").addEventListener("change",e=>cmd("display brightness "+e.target.value));
+$("#dim").addEventListener("change",e=>cmd("display dim "+e.target.value));
+$("#rescan").addEventListener("click",async()=>{await cmd("hw scan");S=null;loadState();loadSettings();});
+$("#usb-apply").addEventListener("click",async()=>{
+  const r=await cmd(`usbcfg ${$("#usb-rec").value} ${$("#usb-play").value} ${$("#usb-bits").value}`);
+  $("#usb-msg").textContent=r.reply;S=null;loadState();
+});
+$("#ir-learn").addEventListener("click",async()=>{$("#ir-list").textContent=(await cmd("ir learn "+$("#ir-act").value)).reply;setTimeout(loadSettings,8000);});
+$("#wifi-save").addEventListener("click",async()=>{const r=await cmd("wifi "+$("#ssid").value+" "+$("#pass").value);$("#wifi-msg").textContent=r.reply+" — the page will reconnect on the new network";});
+$("#save").addEventListener("click",async()=>alert((await cmd("save")).reply));
+$("#defaults").addEventListener("click",async()=>{if(confirm("Restore factory defaults?")){await cmd("defaults");S=null;loadState();}});
+$("#reboot").addEventListener("click",async()=>{if(confirm("Reboot the mixer?"))await cmd("reboot");});
+$("#cmd").addEventListener("keydown",async e=>{if(e.key==="Enter"){$("#cmd-out").textContent=(await cmd(e.target.value)).reply;}});
+loadState();setInterval(loadState,2000);setInterval(loadMeters,150);
+</script>
+</body>
+</html>

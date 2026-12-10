@@ -1,0 +1,12 @@
+PRIMARY_SERVICE, GAP_SERVICE
+CHARACTERISTIC, GAP_DEVICE_NAME, READ, "Pico Mixer"
+
+PRIMARY_SERVICE, GATT_SERVICE
+CHARACTERISTIC, GATT_DATABASE_HASH, READ,
+
+// Pico Mixer control service: write text commands, replies are notified.
+PRIMARY_SERVICE, 9f3c0001-5e4b-4b8a-9d6e-6c3a2f1b0a01
+// Command (write UTF-8 command text)
+CHARACTERISTIC, 9f3c0002-5e4b-4b8a-9d6e-6c3a2f1b0a01, WRITE | WRITE_WITHOUT_RESPONSE | DYNAMIC,
+// Reply (read last reply, or subscribe for notifications)
+CHARACTERISTIC, 9f3c0003-5e4b-4b8a-9d6e-6c3a2f1b0a01, READ | NOTIFY | DYNAMIC,
