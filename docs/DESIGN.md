@@ -1,33 +1,14 @@
-# Pico Mixer — Design
+# riban AV Amp — Design
 
-An instant-on audio mixer built on a Raspberry Pi Pico 2 W (RP2350). It has
-**four stereo inputs** (4 × PCM1808 ADC) and a **5.1 output** (3 × PCM5102A
-DAC: front L/R, centre/LFE, surround L/R); the front pair also feeds a 2 × 30 W
-speaker amplifier. The four line inputs, **USB playback** from a computer
-(input 5) and an **S/PDIF input** (input 6: optical or coax, through a DIR9001
-receiver) are mixed, each with its own gain and mute, to the front pair. A
-**Dolby Digital (AC-3)** stream on S/PDIF is decoded by the Pico and plays on
-all six outputs. A master level, mute and output limit apply to every output,
-and each output has a trim for speaker levels. There are no buses, routing,
-pan, balance or effects.
+An audio-video amplifier with mixer for the line inputs. 5.1 output is supported for Dolby Digital (AC-3). Each output feeds a 30W amplifier. Four stereo analogue inputs are converted to 24-bit 48kHz digital audio and summed to a single stereo mix. A class-compliant USB audio interface (44.1 or 48kHz) provides another audio input and output which mirrors the main stereo output mix. There is a S/PDIF (optical and coax) input that may decode a PCM or Dolby Digital (AC-3) signal to the 5.1 outputs. A HDMI socket allows connection to a TV that provides CEC control (volume and mute) and ARC (Audio Return Channel) which is on a flying cable terminated in a RCA plug that may be plugged to the S/PDIF input. Each input has gain and mute. The output has a master level, mute and limit, and each of the six outputs has a trim. It may be controlled from a front panel (2.4-inch display with a dimmable backlight, rotary encoder and button), an IR remote, the TV's remote over HDMI CEC and a USB serial console. If the Pico 2 W is used, WiFi (web UI) and Bluetooth LE may also be used. A 24V d.c. PSU powers everything.
 
-While the DIR9001 is locked to a signal, **its clocks run the whole mixer** at
-the source's sample rate, so the S/PDIF audio needs no sample-rate conversion;
-otherwise the Pico makes 48 kHz clocks itself.
+While the DIR9001 is locked to a signal, **its clocks run the whole mixer** at the source's sample rate, so the S/PDIF audio needs no sample-rate conversion; otherwise the Pico makes 48 kHz clocks itself.
 
-An **HDMI port with CEC** makes the mixer the TV's Audio System: the TV's remote
-sets the master level and mute, and the mixer starts ARC. The ARC signal comes
-out on an RCA socket, to be patched into the DIR9001's coax input when the TV's
-sound is wanted. The mixer has no standby: it is always on.
+An **HDMI port with CEC** makes the mixer the TV's Audio System: the TV's remote sets the master level and mute, and the mixer starts ARC. The ARC signal comes out on an RCA socket, to be patched into the DIR9001's coax input when the TV's sound is wanted. The mixer has no standby: it is always on.
 
-It can be controlled from a **front panel** (2.4-inch display and rotary
-encoder), an **infrared remote**, the **TV remote** (HDMI CEC), **WiFi** (web UI + HTTP API), **Bluetooth LE**
-and a **USB serial console**. It also appears on a computer as a
-**class-compliant USB Audio 2.0 interface** at 44.1 or 48 kHz (the computer
-chooses): stereo playback in, stereo record of the mix out.
+It can be controlled from a **front panel** (2.4-inch display and rotary encoder), an **infrared remote**, the **TV remote** (HDMI CEC), **WiFi** (web UI + HTTP API), **Bluetooth LE** and a **USB serial console**. It also appears on a computer as a **class-compliant USB Audio 2.0 interface** at 44.1 or 48 kHz (the computer chooses): stereo playback in, stereo record of the mix out.
 
-ADC boards are detected automatically from their data lines, so any of the four
-input positions can be left empty.
+ADC boards are detected automatically from their data lines, so any of the four input positions can be left empty.
 
 ---
 
