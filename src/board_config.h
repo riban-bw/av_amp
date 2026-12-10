@@ -1,50 +1,57 @@
 // Board-level configuration for the Pico Mixer.
 //
-// Hardware: up to 8 x PCM1808 stereo ADCs (16 inputs) and 8 x PCM5102A stereo
-// DACs (16 outputs), all on one I2S clock domain at 64 x fs. The Pico is the
-// clock master: with clk_sys at 153.6 MHz (= 3200 fs, from its 12 MHz crystal)
-// PIO2 makes SCKI = 256 fs (12.288 MHz) for every PCM1808, and BCK = 64 fs and
-// LRCK = fs for every converter. All PCM1808s are slaves (MD1 = MD0 = 0). The
-// PCM5102As run without MCLK (SCK tied low, internal PLL).
+// A stereo mixer: 4 stereo analogue inputs (4 x PCM1808), USB playback (input 5)
+// and S/PDIF (input 6, from a DIR9001 receiver module, optical or coax), mixed to
+// one stereo output: a PCM5102A (line out and the speaker amplifier) and USB
+// record. Every channel is a stereo pair; there are no buses, routing or pan.
+//
+// Clocks: a 74LVC157 (U5) chooses the clock master for every converter and the
+// Pico's own I2S machines:
+//   - the Pico: clk_sys 153.6 MHz = 3200 fs, PIO2 makes SCKI 256 fs, BCK 64 fs
+//     and LRCK at 48 kHz (used when there is no S/PDIF signal), or
+//   - the DIR9001, while it is locked to an S/PDIF signal: its SCKO (256 fs),
+//     BCKO and LRCKO, at the source's rate (32-96 kHz). Its data is then
+//     synchronous with everything else, so no sample-rate conversion is needed.
+// The Pico reads BCK/LRCK back from the mux outputs (GP2/GP3), so its receive
+// and transmit machines follow whichever master is selected. All PCM1808s are
+// slaves; the PCM5102A runs from BCK (its own PLL).
+//
+// HDMI: CEC makes the mixer the TV's Audio System (the TV remote sets the
+// master level). ARC (HDMI pin 14) is brought out on an RCA socket, to be
+// patched into the DIR9001's coax input when the TV's sound is wanted.
 #pragma once
 
 // ---------------------------------------------------------------------------
 // Audio format
 // ---------------------------------------------------------------------------
-#define AUDIO_FS                48000u   // fixed sample rate (Hz)
+#define AUDIO_FS                48000u   // rate of the Pico's own clocks and of USB audio (Hz)
 #define AUDIO_SYS_CLK_HZ        (AUDIO_FS * 3200u)   // clk_sys 153.6 MHz: set in CMakeLists.txt
 #define SCKI_FS                 256u     // PCM1808 system clock = 256 fs = 12.288 MHz
 #define ADC_STARTUP_MS          250u     // PCM1808 start-up after SCKI starts (~190 ms) plus margin
 #define I2S_SLOTS               2u       // stereo per data line
 #define I2S_SLOT_BITS           32u      // 64 BCK per frame
 #define I2S_FRAME_BITS          (I2S_SLOTS * I2S_SLOT_BITS)
-#define I2S_LANES               8u       // data lines per direction (fixed: one PIO SM reads/writes all 8)
-
-#define N_HW_IN                 (I2S_LANES * I2S_SLOTS)   // 16 analogue inputs
-#define N_HW_OUT                (I2S_LANES * I2S_SLOTS)   // 16 analogue outputs
+#define I2S_RX_LANES            4u       // ADC data lines (one PIO SM reads all 4)
+#define I2S_TX_LANES            1u       // DAC data line
 
 // ---------------------------------------------------------------------------
-// USB audio (Full Speed UAC2). Channel counts and sample size are chosen at run
-// time (`usbcfg` command) within these maxima and the bus bandwidth budget.
+// Mixer topology: everything is stereo
 // ---------------------------------------------------------------------------
-#define USB_REC_MAX             10u      // device -> computer
-#define USB_PLAY_MAX            10u      // computer -> device
+#define N_ADC                   I2S_RX_LANES        // stereo analogue inputs
+#define IN_USB                  N_ADC               // input 5: USB playback
+#define IN_SPDIF                (N_ADC + 1u)        // input 6: S/PDIF (DIR9001)
+#define N_IN                    (N_ADC + 2u)        // stereo mixer inputs: In 1-4, USB, S/PDIF
+
+// ---------------------------------------------------------------------------
+// USB audio (Full Speed UAC2): stereo or off each way, 16- or 24-bit.
+// ---------------------------------------------------------------------------
+#define USB_REC_MAX             2u       // device -> computer (the mix)
+#define USB_PLAY_MAX            2u       // computer -> device (input "USB")
 #define USB_EP_MAX_BYTES        1023u    // Full Speed isochronous packet limit
 #define USB_BUDGET_BYTES        1200u    // rec + play payload per 1 ms frame (safe FS margin)
-#define USB_DEFAULT_REC         6u
+#define USB_DEFAULT_REC         2u
 #define USB_DEFAULT_PLAY        2u
 #define USB_DEFAULT_BYTES       3u       // 3 = 24-bit, 2 = 16-bit
-
-// ---------------------------------------------------------------------------
-// Mixer topology
-// ---------------------------------------------------------------------------
-#define N_BUSES                 4u                         // stereo buses: main, aux1..3
-#define N_BUS_CH                (N_BUSES * 2u)
-#define N_SRC                   (N_HW_IN + USB_PLAY_MAX)   // mixer inputs
-#define N_DST                   (N_HW_OUT + USB_REC_MAX)   // mixer outputs
-#define N_PAIRS                 (N_SRC / 2u)               // stereo input pairs (1/2, 3/4 ...)
-#define CTR_MAX_ACTIVE          4u                         // centre extraction: ~120 cycles/sample per pair
-#define N_SIGNALS               (N_SRC + N_BUS_CH + N_PAIRS) // selectable output sources
 
 // ---------------------------------------------------------------------------
 // Engine timing
@@ -52,31 +59,48 @@
 #define BLOCK_FRAMES            16u      // frames processed per block (333 us)
 #define RING_BLOCKS             4u       // blocks in each DMA ring
 #define RING_FRAMES             (BLOCK_FRAMES * RING_BLOCKS)
-// Raw PIO words per frame: 64 bit-times x 8 lanes = 512 bits = 16 words.
-#define RAW_WORDS_PER_FRAME     (I2S_FRAME_BITS * I2S_LANES / 32u)
-#define RING_WORDS              (RING_FRAMES * RAW_WORDS_PER_FRAME)
-#define RING_BYTES              (RING_WORDS * 4u)        // 4096, power of two
-#define RING_BITS               12u                      // log2(RING_BYTES)
+// Raw PIO words per frame. Receive: 64 bit-times x 4 lines = 8 words (each word
+// 8 bit-times, one nibble each). Transmit: one line, so a frame is simply the
+// left and right samples, 2 words.
+#define RX_WORDS_PER_FRAME      (I2S_FRAME_BITS * I2S_RX_LANES / 32u)   // 8
+#define TX_WORDS_PER_FRAME      (I2S_FRAME_BITS * I2S_TX_LANES / 32u)   // 2
+#define RX_RING_WORDS           (RING_FRAMES * RX_WORDS_PER_FRAME)
+#define TX_RING_WORDS           (RING_FRAMES * TX_WORDS_PER_FRAME)
+#define RX_RING_BYTES           (RX_RING_WORDS * 4u)     // 2048, power of two
+#define TX_RING_BYTES           (TX_RING_WORDS * 4u)     // 512, power of two
+#define RX_RING_BITS            11u                      // log2(RX_RING_BYTES)
+#define TX_RING_BITS            9u                       // log2(TX_RING_BYTES)
 
 // ---------------------------------------------------------------------------
 // GPIO allocation (Pico 2 W)
 // ---------------------------------------------------------------------------
 #define PIN_ENC_A               0u       // front panel EC11 encoder A (10k pull-up, 10 nF)
 #define PIN_ENC_B               1u       // front panel EC11 encoder B
-#define PIN_BCK                 2u       // BCK out to every converter (PIO2 side-set bit 0)
-#define PIN_LRCK                3u       // LRCK out (low = left channel; side-set bit 1); must be PIN_BCK + 1
-#define PIN_ADC_BASE            4u       // ADC data line n on GP4+n (GP4..GP11)
-#define PIN_DAC_BASE            12u      // DAC data line n on GP12+n (GP12..GP19)
+#define PIN_BCK                 2u       // BCK in, from the clock mux U5 (PWM1 A)
+#define PIN_LRCK                3u       // LRCK in, from U5 (low = left channel; PWM1 B counts it: fs)
+#define PIN_ADC_BASE            4u       // ADC data line n on GP4+n (GP4..GP7; consecutive)
+#define PIN_DAC                 8u       // DAC data (DIN of the PCM5102A)
+#define PIN_SCKI                9u       // the Pico's SCKI out, 12.288 MHz (PIO2) -> U5 1A
+#define PIN_SPDIF_DATA          10u      // DIR9001 DATA (I2S). Read by a second receive machine
+                                         // with `in pins, 4`: GP11-GP13 fill its unused bits
+#define PIN_CEC                 11u      // HDMI CEC (pin 13) via R27; open drain, R26 27k pull-up via D5
+#define PIN_HDMI_HPD            12u      // HDMI hot plug (pin 19) through divider R31/R32
+#define PIN_DIR_ERROR           13u      // DIR9001 ERROR: high = not locked to an S/PDIF signal
+#define PIN_BCK_OUT             14u      // the Pico's BCK out (PIO2 side-set bit 0) -> U5 2A
+#define PIN_LRCK_OUT            15u      // the Pico's LRCK out (side-set bit 1) -> U5 3A; must be PIN_BCK_OUT + 1
+#define PIN_CLK_SEL             16u      // U5 S: low = the Pico's clocks, high = the DIR9001's
+#define PIN_DDC_SDA             18u      // I2C1 SDA -> level shifter M8 -> HDMI pin 16 (EDID)
+#define PIN_DDC_SCL             19u      // I2C1 SCL -> level shifter M8 -> HDMI pin 15
+// GP17 is free.
 #define PIN_IR                  20u      // IR receiver output (active low)
-#define PIN_SCKI                21u      // PCM1808 SCKI out, 12.288 MHz (PIO2)
+#define PIN_LCD_BL              21u      // display backlight PWM, via PNP Q1 (low = on)
 #define PIN_LCD_DC              22u      // ST7789 data/command
 #define PIN_LCD_SCK             26u      // SPI1 SCK  -> module SCL
 #define PIN_LCD_MOSI            27u      // SPI1 TX   -> module SDA
 #define PIN_KEYS                28u      // ADC2: PUSH and K0 on a resistor ladder
 #define KEYS_ADC_INPUT          2u
 // The module's CS is tied to GND (SPI mode 3), RES has an RC power-on reset and
-// the backlight is always on (BLK to 3V3), so the display needs only SCK, MOSI and DC.
-// "Screen off when idle" uses the ST7789's DISPOFF (an IPS panel then shows black).
+// the backlight is switched by Q1 from GP21, so the display needs only SCK, MOSI, DC and BL.
 // PCM5102A XSMT has a hardware power-on delay (R1/C17/D2) instead of a GPIO.
 
 // ---------------------------------------------------------------------------
@@ -86,9 +110,24 @@
 #define LCD_MADCTL              0x60u       // landscape (MV|MX); 0xA0 turns it upside down
 #define LCD_INVERT              1           // most IPS ST7789 panels need INVON
 #define LCD_FPS_MAX             25u
+#define LCD_BL_ACTIVE_LOW       1           // Q1 is a PNP high-side switch
+#define LCD_BL_PWM_HZ           25000u      // above audio; keep the PWM current off the audio ground
+#define LCD_BL_DIM_PCT          8u          // level when dimmed after idle
 #define ENC_STEPS_PER_DETENT    4           // quadrature transitions per click (EC11: 4, some: 2)
 #define ENC_REVERSE             0           // 1 if clockwise counts down
 #define KEY_LONG_MS             600u        // encoder push held this long = back
+
+// ---------------------------------------------------------------------------
+// HDMI
+// ---------------------------------------------------------------------------
+#define DDC_I2C_HZ              100000u  // EDID read (DDC is a 100 kHz bus)
+
+// ---------------------------------------------------------------------------
+// S/PDIF clock master
+// ---------------------------------------------------------------------------
+#define SPDIF_LOCK_MS           300u     // DIR9001 locked this long before taking over the clocks
+#define CLK_SWITCH_MUTE_MS      30u      // fade the output before switching clocks
+#define CLK_SETTLE_MS           300u     // after a switch: PCM1808 restart (~190 ms) and DIR PLL
 
 // ---------------------------------------------------------------------------
 // Device identity

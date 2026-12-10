@@ -12,7 +12,7 @@
 #include "hardware/flash.h"
 
 #define SETTINGS_MAGIC    0x584D4950u   // "PIMX"
-#define SETTINGS_VERSION  6u
+#define SETTINGS_VERSION  9u
 #define SAVE_DELAY_MS     3000u
 // Erasing flash blocks interrupts on core 0 for ~50 ms, which would drop USB
 // audio packets (I2S audio on core 1 is unaffected). While USB audio streams,
@@ -55,8 +55,11 @@ void settings_defaults(void) {
     settings.usb_rec_ch = USB_DEFAULT_REC;
     settings.usb_play_ch = USB_DEFAULT_PLAY;
     settings.usb_bytes = USB_DEFAULT_BYTES;
-    settings.dac_boards = I2S_LANES;
+    settings.lcd_brightness = 80;
     settings.lcd_dim_min = 5;
+    settings.cec_enabled = true;
+    settings.cec_arc = true;
+    settings.cec_pa = 0;
 }
 
 bool settings_load(void) {
@@ -74,20 +77,12 @@ bool settings_load(void) {
             settings.usb_play_ch = USB_DEFAULT_PLAY;
             settings.usb_bytes = USB_DEFAULT_BYTES;
         }
-        if (settings.dac_boards > I2S_LANES) settings.dac_boards = I2S_LANES;
-        for (int i = 0; i < (int)N_SRC; i++) mixer.in[i].name[NAME_LEN - 1] = 0;
-        for (int i = 0; i < (int)N_BUSES; i++) mixer.bus[i].name[NAME_LEN - 1] = 0;
-        for (int i = 0; i < (int)N_DST; i++) mixer.out[i].name[NAME_LEN - 1] = 0;
-        unsigned ctr_on = 0;
-        for (int p = 0; p < (int)N_PAIRS; p++) {
-            mix_centre_t *c = &mixer.ctr[p];
-            if (c->mode > CTR_EXTRACT) c->mode = CTR_OFF;
-            if (c->mode != CTR_OFF && ++ctr_on > CTR_MAX_ACTIVE) c->mode = CTR_OFF;
-            if (c->focus < 1 || c->focus > 3) c->focus = 2;
-            if (c->remove > 100) c->remove = 0;
+        if (settings.lcd_brightness < 5 || settings.lcd_brightness > 100) settings.lcd_brightness = 80;
+        if (settings.cec_pa == 0xFFFFu) settings.cec_pa = 0;
+        for (int i = 0; i < (int)N_IN; i++) {
+            mix_input_t *in = &mixer.in[i];
+            in->name[NAME_LEN - 1] = 0;
         }
-        for (int o = 0; o < (int)N_DST; o++)
-            if (mixer.out[o].src >= (int16_t)N_SIGNALS) mixer.out[o].src = SIG_NONE;
         return true;
     }
     settings_defaults();

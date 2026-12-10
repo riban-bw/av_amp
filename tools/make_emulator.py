@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOURCES = ["emu/emu.c", "src/ui/ui.c", "src/ui/gfx.c", "src/ui/fonts.c", "src/mixer.c", "src/control.c"]
+SOURCES = ["emu/emu.c", "src/ui/ui.c", "src/ui/gfx.c", "src/ui/fonts.c", "src/mixer.c", "src/control.c", "src/cec.c"]
 
 
 def main():

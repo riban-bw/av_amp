@@ -52,7 +52,7 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
   .card h2 { font-size: 14px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
   .row { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; font-size: 14px; }
-  .adcs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 4px 0 8px; }
+  .adcs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0 8px; }
   .adcs label { display: flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--dim); gap: 2px; }
   .log { font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; background: #15171a; color: #cfd6dc; border-radius: 6px;
          padding: 8px 10px; height: 196px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
@@ -60,6 +60,7 @@
   .log .err { color: #ff8a80; }
   form { display: flex; gap: 6px; margin-top: 8px; }
   input[type=text] { flex: 1; font: 13px ui-monospace, Menlo, Consolas, monospace; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; min-width: 0; }
+  select { font: 13px system-ui, sans-serif; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
   button.small { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
   .note { font-size: 13px; color: var(--dim); line-height: 1.45; margin: 6px 0 0; }
 </style>
@@ -104,9 +105,10 @@
         <div><b>Keyboard</b>Click the screen, then <kbd>←</kbd> <kbd>→</kbd> or <kbd>↑</kbd> <kbd>↓</kbd> to turn,
           <kbd>Enter</kbd> or <kbd>Space</kbd> to press, <kbd>Esc</kbd> or <kbd>Backspace</kbd> for K0. Hold
           <kbd>Shift</kbd> to turn fast.</div>
-        <div><b>Screens</b>Home turns the main level; K0 mutes it. Press for the menu: inputs, buses, outputs, USB record
-          channels, routing grid, USB format, hardware, network and display. The screen goes off when idle
-          (try <code>display off 1</code>); the first touch only wakes it.</div>
+        <div><b>Screens</b>Home turns the master level; K0 mutes it. Press for the menu: the stereo inputs (In 1-4, USB,
+          S/PDIF: gain, mute), the output (level, mute, limit), S/PDIF &amp; TV (sample rate, clock master, HDMI
+          control), USB audio, hardware, network and display. The backlight dims when
+          idle (try <code>display dim 1</code>); the first touch only wakes it.</div>
       </div>
 
     <aside>
@@ -115,18 +117,23 @@
         <div class="row" style="padding-bottom:0">PCM1808 boards fitted</div>
         <div class="adcs" id="adcs"></div>
         <div class="row"><label for="s7">Pico 2 W (WiFi + Bluetooth)</label><input type="checkbox" id="s7" data-k="7"></div>
-        <div class="row"><label for="s1">Clock from ADC 1</label><input type="checkbox" id="s1" data-k="1"></div>
+        <div class="row"><label for="s1">Audio clock running</label><input type="checkbox" id="s1" data-k="1"></div>
         <div class="row"><label for="s2">USB connected</label><input type="checkbox" id="s2" data-k="2"></div>
         <div class="row"><label for="s3">USB streaming</label><input type="checkbox" id="s3" data-k="3"></div>
         <div class="row"><label for="s4">WiFi link up</label><input type="checkbox" id="s4" data-k="4"></div>
         <div class="row"><label for="s5">Bluetooth client</label><input type="checkbox" id="s5" data-k="5"></div>
         <div class="row"><label for="s6">Test signals on inputs</label><input type="checkbox" id="s6" data-k="6"></div>
+        <div class="row"><label for="s8">TV on HDMI (CEC, ARC)</label><input type="checkbox" id="s8" data-k="8"></div>
+        <div class="row"><label for="s9">S/PDIF signal (DIR9001 locked)</label><input type="checkbox" id="s9" data-k="9"></div>
+        <div class="row"><label for="sfs">S/PDIF sample rate</label><select id="sfs">
+          <option value="32000">32 kHz</option><option value="44100">44.1 kHz</option>
+          <option value="48000" selected>48 kHz</option><option value="96000">96 kHz</option></select></div>
       </div>
       <div class="card">
         <h2>Command console</h2>
         <div class="log" id="log" aria-live="polite"></div>
         <form id="cf"><input type="text" id="cmd" placeholder="e.g. in 1 gain -6" autocomplete="off" spellcheck="false"><button class="small">Send</button></form>
-        <p class="note">The menu's own commands appear here as it issues them. Try <code>help</code>, <code>state</code>, <code>out 1 src in3</code>.</p>
+        <p class="note">The menu's own commands appear here as it issues them. Try <code>help</code>, <code>hdmi</code>, <code>spdif</code>, <code>in spdif gain -6</code>.</p>
       </div>
     </aside>
   </div>
@@ -198,7 +205,7 @@ function frame() {
   }
   ctx.putImageData(img, 0, 0);
   const bl = ex.emu_backlight(now());
-  if (bl !== lastBl) { lastBl = bl; cv.style.filter = bl ? 'none' : 'brightness(0.03)'; }
+  if (bl !== lastBl) { lastBl = bl; cv.style.filter = `brightness(${(0.1 + 0.9 * bl / 100).toFixed(3)})`; }
   checkLong();
   requestAnimationFrame(frame);
 }
@@ -299,7 +306,7 @@ cv.addEventListener('pointerdown', () => cv.focus());
 // ---- simulated hardware ----
 function setupHardware() {
   const adcs = document.getElementById('adcs');
-  for (let n = 0; n < 8; n++) {
+  for (let n = 0; n < 4; n++) {
     const l = document.createElement('label');
     const c = document.createElement('input');
     c.type = 'checkbox';
@@ -318,6 +325,9 @@ function setupHardware() {
     c.checked = !!ex.emu_get(k);
     c.addEventListener('change', () => ex.emu_set(k, c.checked ? 1 : 0));
   });
+  const fs = document.getElementById('sfs');
+  fs.value = String(ex.emu_get(10));
+  fs.addEventListener('change', () => ex.emu_set(10, +fs.value));
 }
 
 // ---- console ----

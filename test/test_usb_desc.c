@@ -12,7 +12,7 @@ static int failures;
 #define CHECK(c, ...) do { if (!(c)) { failures++; printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static bool valid(int r, int p, int b) {   // same rule as usb_config_valid()
-    if (r > USB_REC_MAX || p > USB_PLAY_MAX || (r == 0 && p == 0)) return false;
+    if ((r != 0 && r != 2) || (p != 0 && p != 2) || (r == 0 && p == 0)) return false;   // stereo or off
     int in = 49 * b * r, out = 49 * b * p;
     return in <= USB_EP_MAX_BYTES && out <= USB_EP_MAX_BYTES && in + out <= USB_BUDGET_BYTES;
 }

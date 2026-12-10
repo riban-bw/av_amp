@@ -47,7 +47,8 @@ uint32_t usb_config_bytes(uint8_t ch, uint8_t bytes) {
 
 bool usb_config_valid(uint8_t rec_ch, uint8_t play_ch, uint8_t bytes) {
     if (bytes != 2 && bytes != 3) return false;
-    if (rec_ch > USB_REC_MAX || play_ch > USB_PLAY_MAX || (rec_ch == 0 && play_ch == 0)) return false;
+    // Stereo or nothing each way, not both off.
+    if ((rec_ch != 0 && rec_ch != 2) || (play_ch != 0 && play_ch != 2) || (rec_ch == 0 && play_ch == 0)) return false;
     uint32_t in = usb_config_bytes(rec_ch, bytes), out = usb_config_bytes(play_ch, bytes);
     return in <= USB_EP_MAX_BYTES && out <= USB_EP_MAX_BYTES && in + out <= USB_BUDGET_BYTES;
 }
@@ -70,8 +71,8 @@ void usb_audio_init(void) {
 
 bool usb_audio_reconfigure(uint8_t rec_ch, uint8_t play_ch, uint8_t bytes, char *err, size_t cap) {
     if (bytes != 2 && bytes != 3) { snprintf(err, cap, "bits must be 16 or 24"); return false; }
-    if (rec_ch > USB_REC_MAX || play_ch > USB_PLAY_MAX || (rec_ch == 0 && play_ch == 0)) {
-        snprintf(err, cap, "channels: rec 0-%u, play 0-%u, not both 0", USB_REC_MAX, USB_PLAY_MAX);
+    if ((rec_ch != 0 && rec_ch != 2) || (play_ch != 0 && play_ch != 2) || (rec_ch == 0 && play_ch == 0)) {
+        snprintf(err, cap, "channels: rec 0 or 2, play 0 or 2 (stereo), not both 0");
         return false;
     }
     if (!usb_config_valid(rec_ch, play_ch, bytes)) {
@@ -197,6 +198,14 @@ static void update_feedback(void) {
     if (!cfg_play) return;
     uint32_t fill = spsc_count(&usb_play_ring) / cfg_play;
     st.play_fill_frames = fill;
+    if (engine_params.usb_mute) {
+        // The clocks are not at 48 kHz (S/PDIF master): the engine discards
+        // playback, so the fill level means nothing. Ask for the nominal rate.
+        fill_avg_q4 = (int32_t)PLAY_TARGET_FRAMES * 256;
+        st.feedback_16_16 = FB_NOMINAL;
+        tud_audio_n_fb_set(0, FB_NOMINAL);
+        return;
+    }
     // First-order low-pass on the fill level (time constant ~16 updates).
     fill_avg_q4 += (int32_t)(fill * 16u) - fill_avg_q4 / 16;
     int32_t avg = fill_avg_q4 / 256;   // frames

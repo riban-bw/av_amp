@@ -10,11 +10,14 @@ typedef struct {
     char wifi_pass[65];
     bool wifi_enabled;
     ir_map_t ir;
-    uint8_t usb_rec_ch;         // device -> computer channels (0..USB_REC_MAX)
-    uint8_t usb_play_ch;        // computer -> device channels (0..USB_PLAY_MAX; not both 0)
+    uint8_t usb_rec_ch;         // device -> computer channels: 0 or 2 (the mix)
+    uint8_t usb_play_ch;        // computer -> device channels: 0 or 2 (input "USB"); not both 0
     uint8_t usb_bytes;          // bytes per USB sample: 2 (16-bit) or 3 (24-bit)
-    uint8_t dac_boards;         // PCM5102A boards fitted (0..8), on DAC data lines 1..n
-    uint8_t lcd_dim_min;        // screen off after this many idle minutes (0 = never)
+    uint8_t lcd_brightness;     // front-panel backlight, 5..100 %
+    uint8_t lcd_dim_min;        // dim after this many idle minutes (0 = never)
+    bool cec_enabled;           // HDMI CEC on
+    bool cec_arc;               // start the TV's Audio Return Channel
+    uint16_t cec_pa;            // HDMI physical address; 0 = read it from the TV's EDID
 } settings_t;
 
 extern settings_t settings;

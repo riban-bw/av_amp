@@ -24,12 +24,23 @@ typedef struct {
     bool ble;
     const char *wifi;        // "connected", "connecting", "off", ...
     char ip[20];
+    // S/PDIF receiver and clock master
+    bool spdif_locked;       // the DIR9001 reports lock
+    bool spdif_master;       // its clocks are in use (the S/PDIF input plays)
+    uint32_t fs;             // running sample rate, Hz
+    bool usb_ok;             // the clocks are at 48 kHz: USB audio runs
+    // HDMI
+    bool tv;                 // TV connected (hot plug)
+    char tv_pa[16];          // "1.0.0.0", or "none"
+    bool cec_claimed;        // CEC logical address 5 (Audio System)
+    bool arc, arc_refused;   // Audio Return Channel running / declined by the TV
+    bool sam;                // System Audio Mode: TV speakers off, TV remote sets the volume
 } ui_status_t;
 
 void ui_init(void);
 void ui_event(ui_ev_t ev, int value, uint32_t now_ms);
 void ui_render(uint32_t now_ms);   // draw the current screen into gfx_fb
-uint8_t ui_backlight(uint32_t now_ms);   // 100 = screen on, 0 = off (idle timeout)
+uint8_t ui_backlight(uint32_t now_ms);   // backlight %: the brightness setting, or dimmed when idle
 
 // Supplied by the platform.
 void ui_host_status(ui_status_t *st);

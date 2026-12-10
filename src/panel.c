@@ -8,6 +8,9 @@
 #include "i2s.h"
 #include "net.h"
 #include "ble.h"
+#include "hdmi.h"
+#include "cec.h"
+#include "spdif.h"
 
 #include <stdio.h>
 #include "pico/stdlib.h"
@@ -17,12 +20,16 @@
 #include "hardware/gpio.h"
 #include "hardware/clocks.h"
 #include "hardware/irq.h"
+#include "hardware/pwm.h"
+#include <math.h>
 
 #define LCD_SPI spi1
 
 static int dma_ch = -1;
+static uint bl_slice, bl_chan;
+static float bl_level;            // current backlight level, % (fades toward the target)
+#define BL_WRAP 6000u             // 25 kHz: the divider is worked out from clk_sys
 static bool started;
-static bool screen_on;
 static absolute_time_t next_frame, next_key;
 
 // ---------------------------------------------------------------------------
@@ -109,13 +116,27 @@ static bool lcd_busy(void) {
 }
 
 // ---------------------------------------------------------------------------
-// Screen on/off. The backlight is always on (GP21 is SCKI now), so the panel's
-// own DISPOFF blanks it: an IPS panel then shows black.
+// Backlight: PWM through Q1, with a perceptual (gamma 2.2) curve
 // ---------------------------------------------------------------------------
-static void screen_set(bool on) {
-    if (on == screen_on) return;
-    screen_on = on;
-    lcd_cmd(on ? 0x29 : 0x28, NULL, 0);          // DISPON / DISPOFF
+static void bl_init(void) {
+    bl_slice = pwm_gpio_to_slice_num(PIN_LCD_BL);
+    bl_chan = pwm_gpio_to_channel(PIN_LCD_BL);
+    pwm_config c = pwm_get_default_config();
+    pwm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / ((float)BL_WRAP * (float)LCD_BL_PWM_HZ));
+    pwm_config_set_wrap(&c, BL_WRAP - 1u);
+    pwm_config_set_output_polarity(&c, LCD_BL_ACTIVE_LOW && bl_chan == PWM_CHAN_A,
+                                   LCD_BL_ACTIVE_LOW && bl_chan == PWM_CHAN_B);
+    pwm_init(bl_slice, &c, true);
+    pwm_set_chan_level(bl_slice, bl_chan, 0);
+    gpio_set_function(PIN_LCD_BL, GPIO_FUNC_PWM);
+}
+
+static void bl_update(uint8_t target) {
+    float t = (float)target;
+    bl_level += (t - bl_level) * 0.25f;          // about 150 ms fade at 25 fps
+    if (fabsf(t - bl_level) < 0.2f) bl_level = t;
+    float duty = powf(bl_level / 100.0f, 2.2f);
+    pwm_set_chan_level(bl_slice, bl_chan, (uint16_t)(duty * (float)BL_WRAP + 0.5f));
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +155,20 @@ void ui_host_status(ui_status_t *st) {
     st->ble = ble_connected();
     st->wifi = net_state_str();
     net_ip_str(st->ip, sizeof st->ip);
+    spdif_status_t sp;
+    spdif_status(&sp);
+    st->spdif_locked = sp.locked;
+    st->spdif_master = sp.master;
+    st->fs = sp.master && sp.fs ? sp.fs : AUDIO_FS;
+    st->usb_ok = sp.usb_ok;
+    hdmi_status_t h;
+    hdmi_status(&h);
+    st->tv = h.tv;
+    cec_pa_str(h.pa, st->tv_pa, sizeof st->tv_pa);
+    st->cec_claimed = h.la == CEC_LA_AUDIO;
+    st->arc = h.arc;
+    st->arc_refused = h.arc_refused;
+    st->sam = h.sam;
 }
 
 // ---------------------------------------------------------------------------
@@ -183,8 +218,9 @@ void panel_init(void) {
     ui_init();
     ui_render(to_ms_since_boot(get_absolute_time()));
     lcd_push_frame();
-    while (lcd_busy()) tight_loop_contents();   // first frame complete: now show it
-    screen_set(true);
+    while (lcd_busy()) tight_loop_contents();   // first frame complete: now light it
+    lcd_cmd(0x29, NULL, 0);                     // DISPON (the panel starts in display-off after SWRESET)
+    bl_init();
     next_frame = make_timeout_time_ms(1000 / LCD_FPS_MAX);
     next_key = get_absolute_time();
     started = true;
@@ -211,9 +247,8 @@ void panel_task(void) {
     // Render only between DMA transfers, so the frame never tears mid-draw.
     if (time_reached(next_frame) && !lcd_busy()) {
         next_frame = make_timeout_time_ms(1000 / LCD_FPS_MAX);
-        // DISPON/OFF go between frames (the SPI is idle here).
-        screen_set(ui_backlight(now) > 0);
         ui_render(now);
         lcd_push_frame();
+        bl_update(ui_backlight(now));
     }
 }

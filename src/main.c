@@ -1,8 +1,9 @@
 // Pico Mixer: boot sequence and core-0 super-loop.
 //
 // Boot order puts audio first: GPIO safe states -> settings -> converters ->
-// I2S + core-1 engine (audio running) -> ADC scan -> wireless -> USB -> IR/console
-// -> front panel.
+// I2S + core-1 engine (audio running, on the Pico's clocks) -> ADC scan -> wireless
+// -> USB -> IR/HDMI/console -> front panel. The S/PDIF receiver may take over the
+// clocks only after the ADC scan.
 
 #include <stdio.h>
 #include <string.h>
@@ -25,15 +26,21 @@
 #include "net.h"
 #include "ble.h"
 #include "panel.h"
+#include "hdmi.h"
+#include "spdif.h"
 
 static void gpio_safe_states(void) {
-    // Audio clock outputs low until PIO2 takes them (the buffers' inputs must not float).
-    const uint pins[3] = { PIN_SCKI, PIN_BCK, PIN_LRCK };
-    for (int i = 0; i < 3; i++) {
+    // The Pico's clock outputs low until PIO2 takes them (the mux inputs must not
+    // float), and the mux on the Pico's side. GP2/GP3 are the mux outputs: inputs.
+    const uint pins[4] = { PIN_SCKI, PIN_BCK_OUT, PIN_LRCK_OUT, PIN_CLK_SEL };
+    for (int i = 0; i < 4; i++) {
         gpio_init(pins[i]);
         gpio_set_dir(pins[i], GPIO_OUT);
         gpio_put(pins[i], 0);
     }
+    gpio_init(PIN_LCD_BL);
+    gpio_set_dir(PIN_LCD_BL, GPIO_OUT);
+    gpio_put(PIN_LCD_BL, LCD_BL_ACTIVE_LOW ? 1 : 0);   // backlight off until the first frame
 }
 
 int main(void) {
@@ -75,6 +82,8 @@ int main(void) {
 
     usb_audio_init();
     ir_init();
+    hdmi_init();
+    spdif_init();
     console_init();
     panel_init();            // display reset takes ~300 ms; audio is already running
 
@@ -96,6 +105,8 @@ int main(void) {
             mixer_apply();
         }
         ir_task();
+        hdmi_task();
+        if (adc_scanned) spdif_task();
         console_task();
         control_task();
         settings_task();

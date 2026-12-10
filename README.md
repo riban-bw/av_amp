@@ -1,12 +1,22 @@
 # Pico Mixer
 
-Instant-on mixer firmware for the Raspberry Pi Pico 2 W: up to 16 inputs (8 × PCM1808)
-and 16 outputs (8 × PCM5102A) on I²S, mix buses with level control everywhere, a
-class-compliant USB Audio 2.0 interface with configurable channel counts, and remote
-control over IR, WiFi (web UI), Bluetooth LE and USB serial, plus a front panel with a 2.4-inch
-display and rotary encoder, and a 2 × 30 W speaker amplifier fed in parallel with line out 1/2. One 24 V supply
-powers everything. The Pico is the clock master: PIO makes SCKI (12.288 MHz), BCK and LRCK
-from its own crystal, with clk_sys at 153.6 MHz.
+Instant-on stereo mixer firmware for the Raspberry Pi Pico 2 W. Four stereo line inputs
+(4 × PCM1808), USB playback (input 5) and S/PDIF (input 6, optical or coax through a DIR9001
+receiver) are mixed to one stereo output (PCM5102A). Each input has gain and mute, and the
+output has a master level, mute and limit. There are no buses, routing, pan, balance or
+effects: every channel is a stereo pair.
+
+It is also a class-compliant USB Audio 2.0 interface: stereo playback in, the mix out. It can
+be controlled from a front panel (2.4-inch display with a dimmable backlight and a rotary
+encoder), an IR remote, the TV's remote over HDMI CEC (volume and mute), WiFi (web UI),
+Bluetooth LE and a USB serial console. A 2 × 30 W speaker amplifier is fed in parallel with
+the line output, and one 24 V supply powers everything. It is always on: there is no standby.
+
+Clocks: the Pico makes SCKI (12.288 MHz), BCK and LRCK at 48 kHz from its own crystal, with
+clk_sys at 153.6 MHz. While the DIR9001 is locked to an S/PDIF signal, a multiplexer hands
+every converter the receiver's clocks instead, so the S/PDIF audio mixes in step without
+sample-rate conversion (USB audio pauses if that rate isn't 48 kHz). The HDMI port's ARC
+signal comes out on an RCA socket, to be patched into the receiver's coax input.
 
 The design, assumptions and open questions are in [docs/DESIGN.md](docs/DESIGN.md). Wiring and
 parts are in `docs/hardware/index.html`. A browser emulator of the front panel, running the
@@ -33,29 +43,34 @@ ninja -C build-pico2      # -> build-pico2/pico_mixer.uf2
 ```
 
 The plain Pico 2 has the same pinout and fits the same socket. It keeps everything except the
-web page, the HTTP API and Bluetooth: control is by the front panel, IR and the USB console. Its
-LED (GP25) is solid while the audio clock runs and blinks fast if it is missing.
+web page, the HTTP API and Bluetooth. Its LED (GP25) is solid while the audio clock runs and
+blinks fast if it is missing.
 
 Flash: hold BOOTSEL, plug in USB, copy `pico_mixer.uf2` from the build directory to the RP2350 drive.
 
 ## Host tests
 
 ```sh
-make -C test              # engine, USB descriptor and panel input tests, cycle-level PIO simulation
-python3 tools/make_emulator.py   # rebuild the front-panel emulator (needs clang with wasm32)
+make -C test                       # engine, CEC, USB descriptor and panel input tests, PIO simulation
+python3 tools/make_emulator.py     # rebuild the front-panel emulator (needs clang with wasm32)
+python3 tools/make_hardware_doc.py # rebuild the wiring diagrams and BOM
 ```
 
 ## First use
 
-* Front panel: turn to set the main level, press for the menu, KO (or a long press) to go back.
-* Serial console: USB (CDC, "Pico Mixer Console"). Type `help`. Boot messages go there too.
+* Front panel: turn to set the master level, press for the menu, KO (or a long press) to go back.
+* Serial console: USB (CDC, "Pico Mixer Console"). Type `help`.
 * WiFi: `wifi <ssid> <password>`, then browse to `http://pico-mixer.local/`.
 * BLE: connect to "Pico Mixer" and write commands to characteristic `9f3c0002-…`.
-* Hardware: strap the converters as in DESIGN.md §2.4. `hw` shows the clock and the detected ADC
-  boards; `hw dacs <n>` sets how many DAC boards are fitted.
-* USB format: `usbcfg` shows it; for example `usbcfg 10 2 16` gives 10 record + 2 playback channels at 16-bit;
-  0 leaves a direction out (`usbcfg 6 0 24` = record-only).
-* Centre channel: `centre 1 extract` derives a centre from the stereo pair In 1/2 and
-  `out 3 src ctr1/2` sends it to Out 3. `centre 1 remove 100` also takes it out of L and R
-  (a left/centre/right split); `centre 1 sum` gives a plain (L+R)/2. Up to 4 pairs at once.
-  See DESIGN.md §3.4.
+* Hardware: strap the converters as in DESIGN.md §2.4. `hw` shows the clock and the detected ADC boards.
+* Levels: `in 2 gain -6`, `in usb mute on`, `in spdif gain -3`, `master -12`, `out limit -3`.
+* USB: `usbcfg` shows the format; `usbcfg 2 2 24` is stereo record and playback at 24-bit,
+  `usbcfg 0 2 16` playback only.
+* Display: `display brightness 60`, `display dim 5` (dim after 5 idle minutes; 0 = never).
+* S/PDIF: `spdif` shows whether the DIR9001 is locked, which device is the clock master, the
+  sample rate and whether USB audio is running.
+* TV: connect the HDMI port to the TV's ARC input and turn on the TV's HDMI control (CEC), with
+  sound output to the receiver and digital audio set to PCM. The TV remote's volume and mute
+  keys then set the master level. To hear the TV, patch the ARC OUT socket into the DIR9001's
+  coax input. `hdmi` shows the connection; `hdmi pa 2.0.0.0` sets the physical address if the
+  TV's EDID can't be read.

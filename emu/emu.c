@@ -26,6 +26,9 @@
 #include "ble.h"
 #include "i2s.h"
 #include "ir_nec.h"
+#include "hdmi.h"
+#include "spdif.h"
+#include "cec.h"
 #include "ui/ui.h"
 #include "ui/gfx.h"
 #include "pico/stdlib.h"
@@ -250,20 +253,60 @@ void settings_defaults(void) {
     settings.usb_rec_ch = USB_DEFAULT_REC;
     settings.usb_play_ch = USB_DEFAULT_PLAY;
     settings.usb_bytes = USB_DEFAULT_BYTES;
-    settings.dac_boards = 4;
+    settings.lcd_brightness = 80;
     settings.lcd_dim_min = 5;
+    settings.cec_enabled = true;
+    settings.cec_arc = true;
 }
 void settings_mark_dirty(void) {}
 bool settings_save_now(void) { return true; }
 
 void hw_refresh_presence(void) {
-    for (uint32_t i = 0; i < N_HW_IN; i++) mixer_in_present[i] = (adc_mask >> (i / 2)) & 1u;
-    for (uint32_t c = 0; c < USB_PLAY_MAX; c++) mixer_in_present[N_HW_IN + c] = c < settings.usb_play_ch;
-    uint32_t dacs = settings.dac_boards > I2S_LANES ? I2S_LANES : settings.dac_boards;
-    for (uint32_t o = 0; o < N_HW_OUT; o++) mixer_out_present[o] = (o / 2) < dacs;
-    for (uint32_t c = 0; c < USB_REC_MAX; c++) mixer_out_present[N_HW_OUT + c] = c < settings.usb_rec_ch;
+    for (uint32_t i = 0; i < N_ADC; i++) mixer_in_present[i] = (adc_mask >> i) & 1u;
+    mixer_in_present[IN_USB] = settings.usb_play_ch != 0;
 }
 void hw_detect_adcs(void) { hw_refresh_presence(); }
+
+// Simulated S/PDIF: the DIR9001 locked (it then becomes the clock master) at a rate.
+static bool spdif_lock = true;
+static uint32_t spdif_fs = 48000;
+static uint32_t spdif_switches;
+static void spdif_sim(void) {
+    bool was = mixer_in_present[IN_SPDIF];
+    mixer_in_present[IN_SPDIF] = spdif_lock && clock_ok;
+    if (was != mixer_in_present[IN_SPDIF]) spdif_switches++;
+    engine_params.usb_mute = mixer_in_present[IN_SPDIF] && spdif_fs != AUDIO_FS;
+    mixer_apply();
+}
+void spdif_status(spdif_status_t *s) {
+    memset(s, 0, sizeof *s);
+    s->locked = spdif_lock;
+    s->master = mixer_in_present[IN_SPDIF];
+    s->state = s->master ? SPDIF_ACTIVE : SPDIF_NONE;
+    s->fs = s->master ? spdif_fs : AUDIO_FS;
+    s->usb_ok = s->fs == AUDIO_FS;
+    s->switches = spdif_switches;
+}
+const char *spdif_state_name(spdif_state_t s) {
+    return s == SPDIF_ACTIVE ? "active" : (s == SPDIF_LOCKING ? "locking" : (s == SPDIF_SWITCHING ? "switching" : "none"));
+}
+
+// Simulated HDMI: a TV that hands over its sound (system audio + ARC) when CEC is on.
+static bool tv_on = true, tv_sam = true;
+void hdmi_status(hdmi_status_t *h) {
+    memset(h, 0, sizeof *h);
+    bool cec = tv_on && settings.cec_enabled;
+    h->cec_on = settings.cec_enabled;
+    h->tv = tv_on;
+    h->pa = cec ? (settings.cec_pa ? settings.cec_pa : 0x1000) : CEC_PA_NONE;
+    h->pa_from_edid = cec && !settings.cec_pa;
+    h->la = cec ? CEC_LA_AUDIO : CEC_LA_UNREG;
+    h->arc = cec && settings.cec_arc;
+    h->sam = cec && tv_sam;
+    h->tv_power = tv_on ? 0 : 0xFF;
+}
+void hdmi_apply_settings(void) {}
+void hdmi_volume_changed(void) {}
 uint8_t hw_adc_mask(void) { return adc_mask; }
 bool hw_adc_scan_valid(void) { return clock_ok; }
 bool i2s_clock_present(void) { return clock_ok; }
@@ -279,13 +322,13 @@ uint32_t usb_config_bytes(uint8_t ch, uint8_t bytes) {
 }
 bool usb_config_valid(uint8_t rec_ch, uint8_t play_ch, uint8_t bytes) {
     if (bytes != 2 && bytes != 3) return false;
-    if (rec_ch > USB_REC_MAX || play_ch > USB_PLAY_MAX || (rec_ch == 0 && play_ch == 0)) return false;
+    if ((rec_ch != 0 && rec_ch != 2) || (play_ch != 0 && play_ch != 2) || (rec_ch == 0 && play_ch == 0)) return false;
     uint32_t in = usb_config_bytes(rec_ch, bytes), out = usb_config_bytes(play_ch, bytes);
     return in <= USB_EP_MAX_BYTES && out <= USB_EP_MAX_BYTES && in + out <= USB_BUDGET_BYTES;
 }
 bool usb_audio_reconfigure(uint8_t rec_ch, uint8_t play_ch, uint8_t bytes, char *err, size_t cap) {
     if (!usb_config_valid(rec_ch, play_ch, bytes)) {
-        snprintf(err, cap, "too much bandwidth for USB Full Speed");
+        snprintf(err, cap, "channels: rec 0 or 2, play 0 or 2 (stereo), not both 0");
         return false;
     }
     settings.usb_rec_ch = rec_ch;
@@ -328,55 +371,53 @@ void ui_host_status(ui_status_t *st) {
     st->ble = wireless && ble_on;
     st->wifi = net_state_str();
     net_ip_str(st->ip, sizeof st->ip);
+    spdif_status_t sp;
+    spdif_status(&sp);
+    st->spdif_locked = sp.locked;
+    st->spdif_master = sp.master;
+    st->fs = sp.fs;
+    st->usb_ok = sp.usb_ok;
+    hdmi_status_t h;
+    hdmi_status(&h);
+    st->tv = h.tv;
+    cec_pa_str(h.pa, st->tv_pa, sizeof st->tv_pa);
+    st->cec_claimed = h.la == CEC_LA_AUDIO;
+    st->arc = h.arc;
+    st->arc_refused = h.arc_refused;
+    st->sam = h.sam;
 }
 
 // ===========================================================================
 // Simulated audio: each input carries a programme-like level; the meters see
 // the result of the current engine_params exactly as core 1 would apply them.
 // ===========================================================================
-static float sig_level[N_SRC];      // current raw peak, linear
-static float sig_target[N_SRC];
+static float sig_level[N_IN][2];    // current raw peak per side, linear
+static float sig_target[N_IN];
 static bool signals_on = true;
 
 static void simulate_audio(void) {
-    float src[N_SRC], bus[N_BUS_CH] = { 0 };
-    for (int i = 0; i < (int)N_SRC; i++) {
+    float e[2] = { 0.0f, 0.0f };   // uncorrelated inputs: powers add
+    for (int i = 0; i < (int)N_IN; i++) {
         if (js_random() < 0.08f) {   // new phrase level, -30 .. -4 dBFS
             float db = -30.0f + 26.0f * js_random() - (float)(i % 5) * 2.0f;
             sig_target[i] = powf(10.0f, db / 20.0f);
         }
-        float wob = 0.7f + 0.3f * js_random();
-        sig_level[i] += (sig_target[i] - sig_level[i]) * 0.3f;
-        float raw = (signals_on && mixer_in_present[i]) ? sig_level[i] * wob : 0.0f;
-        if (!clock_ok && i < (int)N_HW_IN) raw = 0.0f;
-        src[i] = raw * engine_params.in_gain[i];
-    }
-    for (int k = 0; k < (int)N_BUS_CH; k++) {
-        float e = 0.0f;    // uncorrelated sources: powers add
-        for (int i = 0; i < (int)N_SRC; i++) {
-            float v = src[i] * engine_params.send[i][k];
-            e += v * v;
+        for (int s = 0; s < 2; s++) {
+            float wob = 0.7f + 0.3f * js_random();
+            sig_level[i][s] += (sig_target[i] - sig_level[i][s]) * 0.3f;
+            float raw = (signals_on && mixer_in_present[i]) ? sig_level[i][s] * wob : 0.0f;
+            if (!clock_ok && i < (int)N_ADC) raw = 0.0f;
+            if (i == (int)IN_USB && engine_params.usb_mute) raw = 0.0f;   // clocks not at 48 kHz
+            float v = raw * engine_params.in_gain[i];
+            engine_meters.in[i][s] = v;
+            e[s] += v * v;
         }
-        bus[k] = e > 0 ? powf(e, 0.5f) : 0.0f;
     }
-    for (int i = 0; i < (int)N_SRC; i++) engine_meters.src[i] = src[i];
-    for (int k = 0; k < (int)N_BUS_CH; k++) engine_meters.bus[k] = bus[k];
-    float ctr[N_PAIRS];
-    for (int p = 0; p < (int)N_PAIRS; p++) {
-        // Roughly: a sum is the pair's average; extraction keeps about half of typical music.
-        int m = engine_params.ctr_mode[p];
-        float avg = 0.5f * (src[2 * p] + src[2 * p + 1]);
-        ctr[p] = m == CTR_OFF ? 0.0f : (m == CTR_SUM ? avg : 0.5f * avg);
-        engine_meters.ctr[p] = ctr[p];
-    }
-    for (int o = 0; o < (int)N_DST; o++) {
-        int16_t s = engine_params.out_src[o];
-        float v = s < 0 ? 0.0f : (s < (int)N_SRC ? src[s] : (s >= SIG_CTR(0) ? ctr[s - SIG_CTR(0)] : bus[s - N_SRC]));
-        if (!mixer_out_present[o]) v = 0.0f;
-        v *= engine_params.out_gain[o];
-        float c = engine_params.out_ceil[o];
+    for (int s = 0; s < 2; s++) {
+        float v = (e[s] > 0 ? powf(e[s], 0.5f) : 0.0f) * engine_params.master;
+        float c = engine_params.out_ceil;
         if (c > 0.0f && v > c) v = c;
-        engine_meters.dst[o] = v;
+        engine_meters.out[s] = v;
     }
 }
 
@@ -394,7 +435,8 @@ EXPORT("emu_init") void emu_init(void) {
     settings_defaults();
     hw_refresh_presence();
     control_init();
-    for (int i = 0; i < (int)N_SRC; i++) sig_target[i] = 0.1f;
+    spdif_sim();
+    for (int i = 0; i < (int)N_IN; i++) sig_target[i] = 0.1f;
     ui_init();
 }
 
@@ -423,17 +465,21 @@ EXPORT("emu_exec") int emu_exec(void) {
 }
 
 // Simulated hardware: 0 adc mask, 1 clock, 2 usb mounted, 3 usb streaming,
-// 4 wifi link, 5 bluetooth, 6 test signals, 7 board is a Pico 2 W.
+// 4 wifi link, 5 bluetooth, 6 test signals, 7 board is a Pico 2 W, 8 TV on HDMI,
+// 9 S/PDIF signal (DIR9001 locked), 10 S/PDIF sample rate in Hz.
 EXPORT("emu_set") void emu_set(int what, int v) {
     switch (what) {
     case 0: adc_mask = (uint8_t)v; hw_refresh_presence(); mixer_apply(); break;
-    case 1: clock_ok = v; break;
+    case 1: clock_ok = v; spdif_sim(); break;
     case 2: usb_mounted = v; break;
     case 3: usb_streaming = v; break;
     case 4: wifi_on = v; break;
     case 5: ble_on = v; break;
     case 6: signals_on = v; break;
     case 7: wireless = v; break;
+    case 8: tv_on = v; break;
+    case 9: spdif_lock = v; spdif_sim(); break;
+    case 10: spdif_fs = (uint32_t)v; spdif_sim(); break;
     }
 }
 
@@ -447,6 +493,9 @@ EXPORT("emu_get") int emu_get(int what) {
     case 5: return ble_on;
     case 6: return signals_on;
     case 7: return wireless;
+    case 8: return tv_on;
+    case 9: return spdif_lock;
+    case 10: return (int)spdif_fs;
     }
     return 0;
 }

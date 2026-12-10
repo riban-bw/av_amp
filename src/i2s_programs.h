@@ -1,4 +1,4 @@
-// I2S slave PIO programs for 8 parallel data lines, assembled at run time.
+// I2S PIO programs (4 ADC lines in, 1 DAC line out, and the clock generator), assembled at run time.
 // Kept free of other SDK dependencies so host tests run the same code.
 #pragma once
 

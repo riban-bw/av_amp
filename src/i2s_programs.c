@@ -1,9 +1,9 @@
 #include "i2s_programs.h"
 
-// One state machine per direction handles all 8 data lines: every BCK rising
-// edge the RX machine shifts in 8 bits (one per line, line n = bit n) and the
-// TX machine shifts out 8 bits. Words therefore carry 4 bit-times each, and
-// the engine transposes bits to and from per-channel samples.
+// One state machine per direction: every BCK rising edge the RX machine shifts
+// in 4 bits (one per ADC line, line n = bit n), so each word carries 8
+// bit-times and the engine transposes them into samples. The TX machine shifts
+// out 1 bit per BCK on the single DAC line: its words are plain samples.
 //
 // Framing: the frame sync is LRCK with its input inverted (gpio inover), so it
 // is HIGH during the left channel. I2S starts the left channel one BCK after
@@ -21,11 +21,11 @@
 //  7 frame:    mov x, y               ; y preloaded with 62
 //  8 bitloop:  wait 0 gpio BCK
 //  9           wait 1 gpio BCK
-// 10           in pins, 8             ; autopush every 4 bit-times
+// 10           in pins, 4             ; autopush every 8 bit-times
 // 11           jmp x-- bitloop
 // 12           wait 0 gpio BCK
 // 13           wait 1 gpio BCK
-// 14           in pins, 8             ; last bit-time of frame
+// 14           in pins, 4             ; last bit-time of frame
 // 15           jmp pin frame          ; FS high here = still aligned
 // 16           jmp fs_high            ; lost alignment: resynchronise
 //
@@ -34,11 +34,11 @@
 // BCK period (~160 ns) each, minus synchroniser delay (see test/pio_sim.py).
 //  7 frame:   mov x, y
 //  8 bitloop: wait 0 gpio BCK
-//  9          out pins, 8          ; autopull every 4 bit-times
+//  9          out pins, 1          ; autopull every 32 bit-times
 // 10          wait 1 gpio BCK      ; converters sample here
 // 11          jmp x-- bitloop
 // 12          wait 0 gpio BCK
-// 13          out pins, 8          ; last bit-time of frame
+// 13          out pins, 1          ; last bit-time of frame
 // 14          wait 1 gpio BCK      ; FS sampled here
 // 15          jmp pin frame
 // 16          jmp fs_high
@@ -54,22 +54,22 @@ void i2s_build_programs(uint16_t *rx_prog, uint16_t *tx_prog, uint bck) {
     p[7]  = pio_encode_mov(pio_x, pio_y);
     p[8]  = pio_encode_wait_gpio(false, bck);
     p[9]  = pio_encode_wait_gpio(true, bck);
-    p[10] = pio_encode_in(pio_pins, I2S_LANES);
+    p[10] = pio_encode_in(pio_pins, I2S_RX_LANES);
     p[11] = pio_encode_jmp_x_dec(8);
     p[12] = pio_encode_wait_gpio(false, bck);
     p[13] = pio_encode_wait_gpio(true, bck);
-    p[14] = pio_encode_in(pio_pins, I2S_LANES);
+    p[14] = pio_encode_in(pio_pins, I2S_RX_LANES);
     p[15] = pio_encode_jmp_pin(7);
     p[16] = pio_encode_jmp(3);
 
     p = tx_prog;
     for (int i = 0; i < 8; i++) p[i] = rx_prog[i];
     p[8]  = pio_encode_wait_gpio(false, bck);
-    p[9]  = pio_encode_out(pio_pins, I2S_LANES);
+    p[9]  = pio_encode_out(pio_pins, I2S_TX_LANES);
     p[10] = pio_encode_wait_gpio(true, bck);
     p[11] = pio_encode_jmp_x_dec(8);
     p[12] = pio_encode_wait_gpio(false, bck);
-    p[13] = pio_encode_out(pio_pins, I2S_LANES);
+    p[13] = pio_encode_out(pio_pins, I2S_TX_LANES);
     p[14] = pio_encode_wait_gpio(true, bck);
     p[15] = pio_encode_jmp_pin(7);
     p[16] = pio_encode_jmp(3);

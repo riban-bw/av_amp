@@ -7,6 +7,9 @@
 #include "net.h"
 #include "ble.h"
 #include "i2s.h"
+#include "hdmi.h"
+#include "spdif.h"
+#include "cec.h"
 #include "board_config.h"
 
 #include <math.h>
@@ -22,11 +25,11 @@
 #define METER_FLOOR_DB (-90.0f)
 #define METER_DECAY_DB 1.5f       // per 50 ms update
 
-// IR selection: -1 = master (main bus), 0..N_SRC-1 = input.
+// IR selection: -1 = master (the output), 0..N_IN-1 = input.
 static int selected = -1;
 
 // Displayed meters in dBFS (with decay), updated every 50 ms from engine peaks.
-static float m_src[N_SRC], m_bus[N_BUS_CH], m_dst[N_DST], m_ctr[N_PAIRS];
+static float m_in[N_IN][2], m_out[2];
 static absolute_time_t next_meter;
 
 // ---------------------------------------------------------------------------
@@ -66,13 +69,13 @@ static const char *b2s(bool b) { return b ? "true" : "false"; }
 static void changed(void) {
     mixer_apply();
     settings_mark_dirty();
+    hdmi_volume_changed();
 }
 
 void control_init(void) {
     mixer_apply();
-    for (int i = 0; i < (int)N_SRC; i++) m_src[i] = METER_FLOOR_DB;
-    for (int i = 0; i < (int)N_BUS_CH; i++) m_bus[i] = METER_FLOOR_DB;
-    for (int i = 0; i < (int)N_DST; i++) m_dst[i] = METER_FLOOR_DB;
+    for (int i = 0; i < (int)N_IN; i++) m_in[i][0] = m_in[i][1] = METER_FLOOR_DB;
+    m_out[0] = m_out[1] = METER_FLOOR_DB;
     next_meter = get_absolute_time();
 }
 
@@ -92,21 +95,18 @@ static void meter_update(volatile float *peaks, float *disp, int n) {
     }
 }
 
-float control_meter_db(int kind, int idx) {
-    if (kind == 0 && idx >= 0 && idx < (int)N_SRC) return m_src[idx];
-    if (kind == 1 && idx >= 0 && idx < (int)N_BUS_CH) return m_bus[idx];
-    if (kind == 2 && idx >= 0 && idx < (int)N_DST) return m_dst[idx];
-    if (kind == 3 && idx >= 0 && idx < (int)N_PAIRS) return m_ctr[idx];
+float control_meter_db(int kind, int idx, int side) {
+    if (side < 0 || side > 1) return METER_FLOOR_DB;
+    if (kind == 0 && idx >= 0 && idx < (int)N_IN) return m_in[idx][side];
+    if (kind == 1) return m_out[side];
     return METER_FLOOR_DB;
 }
 
 void control_task(void) {
     if (absolute_time_diff_us(next_meter, get_absolute_time()) < 0) return;
     next_meter = delayed_by_ms(next_meter, 50);
-    meter_update(engine_meters.src, m_src, N_SRC);
-    meter_update(engine_meters.bus, m_bus, N_BUS_CH);
-    meter_update(engine_meters.dst, m_dst, N_DST);
-    meter_update(engine_meters.ctr, m_ctr, N_PAIRS);
+    meter_update(&engine_meters.in[0][0], &m_in[0][0], (int)N_IN * 2);
+    meter_update(engine_meters.out, m_out, 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -132,14 +132,6 @@ static void tokenize(char *line, const char *orig, args_t *a) {
         while (*p && *p != ' ' && *p != '\t') p++;
         if (*p) *p++ = 0;
     }
-}
-
-static bool parse_index(const char *s, int max, int *out) {
-    char *end;
-    long v = strtol(s, &end, 10);
-    if (*end || v < 1 || v > max) return false;
-    *out = (int)v - 1;
-    return true;
 }
 
 // gain: "<dB>", "up", "down", "off" (-> minimum). Relative to `cur`.
@@ -182,68 +174,64 @@ static void json_input(sb_t *s, int i) {
     const mix_input_t *in = &mixer.in[i];
     sb_printf(s, "{\"n\":%d,\"name\":", i + 1);
     sb_json_str(s, in->name);
-    sb_printf(s, ",\"present\":%s,\"usb\":%s,\"gain\":%.1f,\"mute\":%s,\"pan\":%d,\"link\":%s,\"sends\":[",
-              b2s(mixer_in_present[i]), b2s(i >= (int)N_HW_IN), (double)in->gain_db, b2s(in->mute),
-              in->pan, b2s(in->link));
-    for (int b = 0; b < (int)N_BUSES; b++)
-        sb_printf(s, "%s{\"on\":%s,\"db\":%.1f}", b ? "," : "", b2s(in->send_on[b]), (double)in->send_db[b]);
-    const mix_centre_t *c = &mixer.ctr[i / 2];
-    sb_printf(s, "],\"ctr\":{\"mode\":\"%s\",\"focus\":%u,\"remove\":%u,\"bass\":%s}}",
-              mixer_ctr_mode_name(c->mode), c->focus, c->remove, b2s(c->bass));
+    sb_printf(s, ",\"present\":%s,\"usb\":%s,\"spdif\":%s,\"gain\":%.1f,\"mute\":%s}",
+              b2s(mixer_in_present[i]), b2s(i == (int)IN_USB), b2s(i == (int)IN_SPDIF), (double)in->gain_db,
+              b2s(in->mute));
 }
 
-static void json_output(sb_t *s, int o) {
-    const mix_output_t *out = &mixer.out[o];
-    char src[12];
-    mixer_signal_name(out->src, src, sizeof src);
-    bool usb = o >= (int)N_HW_OUT;
-    sb_printf(s, "{\"n\":%d,\"name\":", usb ? o - (int)N_HW_OUT + 1 : o + 1);
-    sb_json_str(s, out->name);
-    sb_printf(s, ",\"present\":%s,\"src\":\"%s\",\"gain\":%.1f,\"mute\":%s,\"limit\":%.1f}",
-              b2s(mixer_out_present[o]), src, (double)out->gain_db, b2s(out->mute), (double)out->limit_db);
+static void json_output(sb_t *s) {
+    const mix_output_t *o = &mixer.out;
+    sb_printf(s, "{\"gain\":%.1f,\"mute\":%s,\"limit\":%.1f}", (double)o->gain_db, b2s(o->mute),
+              (double)o->limit_db);
 }
 
-static void json_bus(sb_t *s, int b) {
-    sb_printf(s, "{\"id\":\"%s\",\"name\":", mixer_bus_id(b));
-    sb_json_str(s, mixer.bus[b].name);
-    sb_printf(s, ",\"gain\":%.1f,\"mute\":%s}", (double)mixer.bus[b].gain_db, b2s(mixer.bus[b].mute));
+// The running sample rate: 48 kHz on the Pico's clocks, the source's on S/PDIF.
+static uint32_t current_fs(void) {
+    spdif_status_t sp;
+    spdif_status(&sp);
+    return sp.master && sp.fs ? sp.fs : AUDIO_FS;
 }
 
 static unsigned cpu_percent(void) {
-    uint32_t cycles_per_block = (uint32_t)((uint64_t)clock_get_hz(clk_sys) * BLOCK_FRAMES / AUDIO_FS);
+    uint32_t cycles_per_block = (uint32_t)((uint64_t)clock_get_hz(clk_sys) * BLOCK_FRAMES / current_fs());
     return (unsigned)((uint64_t)engine_stats.max_cycles * 100u / cycles_per_block);
 }
 
 size_t control_state_json(char *buf, size_t cap) {
     sb_t s = { buf, cap, 0 };
     buf[0] = 0;
-    sb_printf(&s, "{\"device\":\"%s\",\"fs\":%u,\"sel\":%d,\"in\":[", DEVICE_NAME, AUDIO_FS, selected + 1);
-    for (int i = 0; i < (int)N_SRC; i++) { if (i) sb_printf(&s, ","); json_input(&s, i); }
-    sb_printf(&s, "],\"bus\":[");
-    for (int b = 0; b < (int)N_BUSES; b++) { if (b) sb_printf(&s, ","); json_bus(&s, b); }
-    sb_printf(&s, "],\"out\":[");
-    for (int o = 0; o < (int)N_HW_OUT; o++) { if (o) sb_printf(&s, ","); json_output(&s, o); }
-    sb_printf(&s, "],\"usb\":[");
-    for (int o = 0; o < (int)settings.usb_rec_ch; o++) { if (o) sb_printf(&s, ","); json_output(&s, (int)N_HW_OUT + o); }
+    sb_printf(&s, "{\"device\":\"%s\",\"fs\":%lu,\"sel\":%d,\"in\":[", DEVICE_NAME,
+              (unsigned long)current_fs(), selected + 1);
+    for (int i = 0; i < (int)N_IN; i++) { if (i) sb_printf(&s, ","); json_input(&s, i); }
+    sb_printf(&s, "],\"out\":");
+    json_output(&s);
     const usb_audio_status_t *u = usb_audio_status();
     char ip[20];
     net_ip_str(ip, sizeof ip);
-    sb_printf(&s, "],\"status\":{\"blocks\":%lu,\"late\":%lu,\"cpu\":%u,\"clipped\":%lu,"
+    sb_printf(&s, ",\"status\":{\"blocks\":%lu,\"late\":%lu,\"cpu\":%u,\"clipped\":%lu,"
                   "\"usb\":{\"mounted\":%s,\"play\":%s,\"rec\":%s},"
-                  "\"wifi\":{\"state\":\"%s\",\"ip\":\"%s\"},\"ble\":%s}}",
+                  "\"wifi\":{\"state\":\"%s\",\"ip\":\"%s\"},\"ble\":%s},",
               (unsigned long)engine_stats.blocks, (unsigned long)engine_stats.late_blocks, cpu_percent(),
               (unsigned long)engine_stats.clipped, b2s(u->mounted), b2s(u->play_streaming),
               b2s(u->rec_streaming), net_state_str(), ip, b2s(ble_connected()));
-    // Insert the USB/hardware configuration before the closing brace.
-    if (s.len > 0 && s.len < cap) {
-        s.len--;
-        sb_printf(&s, ",\"usbcfg\":{\"rec\":%u,\"play\":%u,\"bits\":%u,\"rec_max\":%u,\"play_max\":%u},"
-                      "\"hw\":{\"adcs\":%u,\"adc_scan\":%s,\"dacs\":%u},"
-                      "\"display\":{\"off\":%u},\"wireless\":%s}",
-                  settings.usb_rec_ch, settings.usb_play_ch, settings.usb_bytes * 8u, USB_REC_MAX, USB_PLAY_MAX,
-                  hw_adc_mask(), b2s(hw_adc_scan_valid()), settings.dac_boards,
-                  settings.lcd_dim_min, b2s(net_present()));
-    }
+    hdmi_status_t h;
+    hdmi_status(&h);
+    char pa[16];
+    cec_pa_str(h.pa, pa, sizeof pa);
+    spdif_status_t sp;
+    spdif_status(&sp);
+    sb_printf(&s, "\"spdif\":{\"state\":\"%s\",\"locked\":%s,\"master\":%s,\"fs\":%lu,\"usb_ok\":%s},"
+                  "\"hdmi\":{\"cec\":%s,\"arc_en\":%s,\"tv\":%s,\"pa\":\"%s\",\"pa_auto\":%s,"
+                  "\"edid\":%s,\"la\":%u,\"arc\":%s,\"arc_refused\":%s,\"sam\":%s},",
+              spdif_state_name(sp.state), b2s(sp.locked), b2s(sp.master), (unsigned long)sp.fs, b2s(sp.usb_ok),
+              b2s(settings.cec_enabled), b2s(settings.cec_arc), b2s(h.tv), pa, b2s(settings.cec_pa == 0),
+              b2s(h.pa_from_edid), h.la, b2s(h.arc), b2s(h.arc_refused), b2s(h.sam));
+    sb_printf(&s, "\"usbcfg\":{\"rec\":%u,\"play\":%u,\"bits\":%u},"
+                  "\"hw\":{\"adcs\":%u,\"adc_scan\":%s,\"clock\":%s},"
+                  "\"display\":{\"brightness\":%u,\"dim\":%u},\"wireless\":%s}",
+              settings.usb_rec_ch, settings.usb_play_ch, settings.usb_bytes * 8u,
+              hw_adc_mask(), b2s(hw_adc_scan_valid()), b2s(i2s_clock_present()),
+              settings.lcd_brightness, settings.lcd_dim_min, b2s(net_present()));
     return s.len;
 }
 
@@ -251,16 +239,8 @@ size_t control_meters_json(char *buf, size_t cap) {
     sb_t s = { buf, cap, 0 };
     buf[0] = 0;
     sb_printf(&s, "{\"in\":[");
-    for (int i = 0; i < (int)N_SRC; i++) sb_printf(&s, "%s%d", i ? "," : "", (int)m_src[i]);
-    sb_printf(&s, "],\"bus\":[");
-    for (int i = 0; i < (int)N_BUS_CH; i++) sb_printf(&s, "%s%d", i ? "," : "", (int)m_bus[i]);
-    sb_printf(&s, "],\"out\":[");
-    for (int i = 0; i < (int)N_HW_OUT; i++) sb_printf(&s, "%s%d", i ? "," : "", (int)m_dst[i]);
-    sb_printf(&s, "],\"usb\":[");
-    for (int i = 0; i < (int)settings.usb_rec_ch; i++) sb_printf(&s, "%s%d", i ? "," : "", (int)m_dst[N_HW_OUT + i]);
-    sb_printf(&s, "],\"ctr\":[");
-    for (int p = 0; p < (int)N_PAIRS; p++) sb_printf(&s, "%s%d", p ? "," : "", (int)m_ctr[p]);
-    sb_printf(&s, "]}");
+    for (int i = 0; i < (int)N_IN; i++) sb_printf(&s, "%s[%d,%d]", i ? "," : "", (int)m_in[i][0], (int)m_in[i][1]);
+    sb_printf(&s, "],\"out\":[%d,%d]}", (int)m_out[0], (int)m_out[1]);
     return s.len;
 }
 
@@ -272,68 +252,24 @@ static bool err(sb_t *s, const char *msg) {
     return false;
 }
 
+// in <1-6|usb|spdif> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]
 static bool cmd_in(args_t *a, sb_t *s) {
-    int i;
-    if (a->n < 2 || !parse_index(a->tok[1], N_SRC, &i)) return err(s, "usage: in <n> ...");
+    int i = a->n >= 2 ? mixer_input_parse(a->tok[1]) : -1;
+    if (i < 0) return err(s, "usage: in <1-6|usb|spdif> ...");
     if (a->n == 2) { json_input(s, i); return true; }
     mix_input_t *in = &mixer.in[i];
-    int p = mixer_link_partner(i);
-    mix_input_t *pin = (p >= 0 && in->link && mixer.in[p].link) ? &mixer.in[p] : NULL;
     const char *what = a->tok[2];
     if (a->n < 4) return err(s, "missing value");
     const char *v = a->tok[3];
 
     if (strcmp(what, "gain") == 0) {
         if (!parse_gain(v, in->gain_db, IN_GAIN_MAX_DB, &in->gain_db)) return err(s, "bad gain");
-        if (pin) pin->gain_db = in->gain_db;
         sb_printf(s, "ok %.1f", (double)in->gain_db);
     } else if (strcmp(what, "mute") == 0) {
         if (!parse_onoff(v, in->mute, &in->mute)) return err(s, "on|off|toggle");
-        if (pin) pin->mute = in->mute;
         sb_printf(s, "ok %s", in->mute ? "on" : "off");
-    } else if (strcmp(what, "pan") == 0) {
-        char *end;
-        long pan = strtol(v, &end, 10);
-        if (*end || pan < -100 || pan > 100) return err(s, "pan -100..100");
-        in->pan = (int8_t)pan;
-        sb_printf(s, "ok %ld", pan);
-    } else if (strcmp(what, "link") == 0) {
-        if (p < 0) return err(s, "no partner");
-        if (!parse_onoff(v, in->link, &in->link)) return err(s, "on|off|toggle");
-        mixer.in[p].link = in->link;
-        sb_printf(s, "ok %s", in->link ? "on" : "off");
-    } else if (strcmp(what, "send") == 0) {
-        int b = mixer_bus_parse(v);
-        if (b < 0 || a->n < 5) return err(s, "usage: in <n> send <bus> <dB>|on|off");
-        const char *g = a->tok[4];
-        if (strcmp(g, "off") == 0) in->send_on[b] = false;
-        else if (strcmp(g, "on") == 0) in->send_on[b] = true;
-        else {
-            if (!parse_gain(g, in->send_db[b], SEND_MAX_DB, &in->send_db[b])) return err(s, "bad gain");
-            in->send_on[b] = true;
-        }
-        if (pin) { pin->send_on[b] = in->send_on[b]; pin->send_db[b] = in->send_db[b]; }
-        sb_printf(s, "ok %s %.1f", in->send_on[b] ? "on" : "off", (double)in->send_db[b]);
     } else if (strcmp(what, "name") == 0) {
         set_name(in->name, a->rest[3]);
-        sb_printf(s, "ok");
-    } else {
-        return err(s, "gain|mute|pan|link|send|name");
-    }
-    changed();
-    return true;
-}
-
-static bool cmd_bus_common(int b, const char *what, const char *v, const char *rest, sb_t *s) {
-    mix_bus_t *bus = &mixer.bus[b];
-    if (strcmp(what, "gain") == 0) {
-        if (!parse_gain(v, bus->gain_db, BUS_GAIN_MAX_DB, &bus->gain_db)) return err(s, "bad gain");
-        sb_printf(s, "ok %.1f", (double)bus->gain_db);
-    } else if (strcmp(what, "mute") == 0) {
-        if (!parse_onoff(v, bus->mute, &bus->mute)) return err(s, "on|off|toggle");
-        sb_printf(s, "ok %s", bus->mute ? "on" : "off");
-    } else if (strcmp(what, "name") == 0) {
-        set_name(bus->name, rest);
         sb_printf(s, "ok");
     } else {
         return err(s, "gain|mute|name");
@@ -342,33 +278,15 @@ static bool cmd_bus_common(int b, const char *what, const char *v, const char *r
     return true;
 }
 
-static bool cmd_bus(args_t *a, sb_t *s) {
-    int b = a->n >= 2 ? mixer_bus_parse(a->tok[1]) : -1;
-    if (b < 0) return err(s, "usage: bus main|aux1|aux2|aux3 ...");
-    if (a->n == 2) { json_bus(s, b); return true; }
-    if (a->n < 4) return err(s, "missing value");
-    return cmd_bus_common(b, a->tok[2], a->tok[3], a->rest[3], s);
-}
-
-static bool cmd_master(args_t *a, sb_t *s) {
-    if (a->n < 2) { json_bus(s, 0); return true; }
-    const char *v = a->tok[1];
-    if (strcmp(v, "mute") == 0) return cmd_bus_common(0, "mute", "on", "", s);
-    if (strcmp(v, "unmute") == 0) return cmd_bus_common(0, "mute", "off", "", s);
-    return cmd_bus_common(0, "gain", v, "", s);
-}
-
-static bool cmd_out_common(int o, args_t *a, sb_t *s) {
-    mix_output_t *out = &mixer.out[o];
-    if (a->n == 2) { json_output(s, o); return true; }
-    if (a->n < 4) return err(s, "missing value");
-    const char *what = a->tok[2], *v = a->tok[3];
+// out [gain <dB>|up|down|off] [mute on|off|toggle] [limit <-40..0>|off]
+static bool out_set(const char *what, const char *v, sb_t *s) {
+    mix_output_t *o = &mixer.out;
     if (strcmp(what, "gain") == 0) {
-        if (!parse_gain(v, out->gain_db, OUT_GAIN_MAX_DB, &out->gain_db)) return err(s, "bad gain");
-        sb_printf(s, "ok %.1f", (double)out->gain_db);
+        if (!parse_gain(v, o->gain_db, OUT_GAIN_MAX_DB, &o->gain_db)) return err(s, "bad gain");
+        sb_printf(s, "ok %.1f", (double)o->gain_db);
     } else if (strcmp(what, "mute") == 0) {
-        if (!parse_onoff(v, out->mute, &out->mute)) return err(s, "on|off|toggle");
-        sb_printf(s, "ok %s", out->mute ? "on" : "off");
+        if (!parse_onoff(v, o->mute, &o->mute)) return err(s, "on|off|toggle");
+        sb_printf(s, "ok %s", o->mute ? "on" : "off");
     } else if (strcmp(what, "limit") == 0) {
         float v2;
         if (strcmp(v, "off") == 0) v2 = 0.0f;
@@ -377,33 +295,29 @@ static bool cmd_out_common(int o, args_t *a, sb_t *s) {
             v2 = strtof(v, &end);
             if (*end || isnan(v2) || v2 > 0.0f || v2 < LIMIT_MIN_DB) return err(s, "limit <-40..0 dBFS>|off");
         }
-        out->limit_db = v2;
-        sb_printf(s, "ok %.1f", (double)out->limit_db);
-    } else if (strcmp(what, "src") == 0) {
-        int16_t sig;
-        if (!mixer_signal_parse(v, &sig)) return err(s, "src none|in<n>|<bus>.l|<bus>.r|ctr<n>/<n+1>");
-        out->src = sig;
-        sb_printf(s, "ok %s", v);
-    } else if (strcmp(what, "name") == 0) {
-        set_name(out->name, a->rest[3]);
-        sb_printf(s, "ok");
+        o->limit_db = v2;
+        sb_printf(s, "ok %.1f", (double)o->limit_db);
     } else {
-        return err(s, "gain|mute|src|limit|name");
+        return err(s, "gain|mute|limit");
     }
     changed();
     return true;
 }
 
 static bool cmd_out(args_t *a, sb_t *s) {
-    int o;
-    if (a->n < 2 || !parse_index(a->tok[1], N_HW_OUT, &o)) return err(s, "usage: out <n> ...");
-    return cmd_out_common(o, a, s);
+    if (a->n == 1) { json_output(s); return true; }
+    if (a->n < 3) return err(s, "missing value");
+    return out_set(a->tok[1], a->tok[2], s);
 }
 
-static bool cmd_usb(args_t *a, sb_t *s) {
-    int o;
-    if (a->n < 2 || !parse_index(a->tok[1], settings.usb_rec_ch, &o)) return err(s, "usage: usb <rec channel> ...");
-    return cmd_out_common((int)N_HW_OUT + o, a, s);
+// master <dB>|up|down|mute|unmute|toggle: shorthand for out gain / out mute.
+static bool cmd_master(args_t *a, sb_t *s) {
+    if (a->n < 2) { json_output(s); return true; }
+    const char *v = a->tok[1];
+    if (strcmp(v, "mute") == 0) return out_set("mute", "on", s);
+    if (strcmp(v, "unmute") == 0) return out_set("mute", "off", s);
+    if (strcmp(v, "toggle") == 0) return out_set("mute", "toggle", s);
+    return out_set("gain", v, s);
 }
 
 static bool cmd_select(args_t *a, sb_t *s) {
@@ -413,8 +327,8 @@ static bool cmd_select(args_t *a, sb_t *s) {
         else if (strcmp(v, "prev") == 0) control_action(IR_ACT_SEL_PREV, false);
         else if (strcmp(v, "master") == 0) selected = -1;
         else {
-            int i;
-            if (!parse_index(v, N_SRC, &i)) return err(s, "select <n>|next|prev|master");
+            int i = mixer_input_parse(v);
+            if (i < 0) return err(s, "select <1-6|usb|spdif>|next|prev|master");
             selected = i;
         }
     }
@@ -494,40 +408,39 @@ static void cmd_status(sb_t *s) {
     const usb_audio_status_t *u = usb_audio_status();
     char ip[20];
     net_ip_str(ip, sizeof ip);
-    int nin = 0, nout = 0;
-    for (int i = 0; i < (int)N_HW_IN; i++) nin += mixer_in_present[i];
-    for (int i = 0; i < (int)N_HW_OUT; i++) nout += mixer_out_present[i];
-    sb_printf(s, "ok fs=%u in=%d/%u out=%d/%u clock=%s blocks=%lu late=%lu realign=%lu cpu=%u%% clip=%lu "
+    int nin = 0;
+    for (int i = 0; i < (int)N_ADC; i++) nin += mixer_in_present[i];
+    sb_printf(s, "ok fs=%lu in=%d/%u clock=%s blocks=%lu late=%lu realign=%lu cpu=%u%% clip=%lu "
                  "usb=%s%s%s fb=%lu fill=%lu urun=%lu orun=%lu wifi=%s ip=%s ble=%s",
-              AUDIO_FS, nin, N_HW_IN, nout, N_HW_OUT, i2s_clock_present() ? "ok" : "MISSING",
+              (unsigned long)current_fs(), nin, N_ADC, i2s_clock_present() ? "ok" : "MISSING",
               (unsigned long)engine_stats.blocks, (unsigned long)engine_stats.late_blocks,
               (unsigned long)engine_stats.tx_realigns, cpu_percent(), (unsigned long)engine_stats.clipped,
               u->mounted ? "mounted" : "off", u->play_streaming ? ",play" : "", u->rec_streaming ? ",rec" : "",
               (unsigned long)u->feedback_16_16, (unsigned long)u->play_fill_frames,
               (unsigned long)engine_stats.usb_play_underruns, (unsigned long)engine_stats.usb_rec_overruns,
               net_state_str(), ip, ble_connected() ? "connected" : "idle");
+    hdmi_status_t h;
+    hdmi_status(&h);
+    spdif_status_t sp;
+    spdif_status(&sp);
+    sb_printf(s, " spdif=%s master=%s tv=%s", spdif_state_name(sp.state), sp.master ? "dir9001" : "pico",
+              h.tv ? (h.sam ? "system-audio" : "connected") : "none");
 }
 
 static bool cmd_hw(args_t *a, sb_t *s) {
-    if (a->n >= 3 && strcmp(a->tok[1], "dacs") == 0) {
-        int n = atoi(a->tok[2]);
-        if (n < 0 || n > (int)I2S_LANES) return err(s, "hw dacs <0-8>");
-        settings.dac_boards = (uint8_t)n;
-        hw_refresh_presence();
-        changed();
-    } else if (a->n >= 2 && strcmp(a->tok[1], "scan") == 0) {
+    if (a->n >= 2 && strcmp(a->tok[1], "scan") == 0) {
         hw_detect_adcs();
+        changed();
     } else if (a->n >= 2) {
-        return err(s, "hw [scan|dacs <0-8>]");
+        return err(s, "hw [scan]");
     }
     sb_printf(s, "ok clock=%s adcs=", i2s_clock_present() ? "ok" : "MISSING");
     uint8_t m = hw_adc_mask();
     bool any = false;
-    for (unsigned n = 0; n < I2S_LANES; n++)
+    for (unsigned n = 0; n < N_ADC; n++)
         if (m & (1u << n)) { sb_printf(s, "%s%u", any ? "," : "", n + 1); any = true; }
     if (!any) sb_printf(s, "none");
-    sb_printf(s, "%s dacs=%u (lines 1-%u)", hw_adc_scan_valid() ? "" : " (not scanned)",
-              settings.dac_boards, settings.dac_boards);
+    sb_printf(s, "%s", hw_adc_scan_valid() ? "" : " (not scanned)");
     return true;
 }
 
@@ -536,111 +449,100 @@ static bool cmd_usbcfg(args_t *a, sb_t *s) {
         int rec = atoi(a->tok[1]), play = atoi(a->tok[2]);
         int bits = a->n >= 4 ? atoi(a->tok[3]) : (int)settings.usb_bytes * 8;
         if (bits != 16 && bits != 24) return err(s, "bits must be 16 or 24");
-        if (rec < 0 || rec > 255 || play < 0 || play > 255) return err(s, "usbcfg <rec> <play> [16|24]");
+        if (rec < 0 || rec > 255 || play < 0 || play > 255) return err(s, "usbcfg <rec 0|2> <play 0|2> [16|24]");
         char e[120];
         if (!usb_audio_reconfigure((uint8_t)rec, (uint8_t)play, (uint8_t)(bits / 8), e, sizeof e))
             return err(s, e);
         sb_printf(s, "ok reconnecting: ");
     } else if (a->n == 2) {
-        return err(s, "usbcfg <rec> <play> [16|24]");
+        return err(s, "usbcfg <rec 0|2> <play 0|2> [16|24]");
     } else {
         sb_printf(s, "ok ");
     }
-    uint8_t by = settings.usb_bytes;
-    sb_printf(s, "rec=%u play=%u bits=%u (%lu+%lu of %u bytes/ms); largest rec+play at %u-bit:",
-              settings.usb_rec_ch, settings.usb_play_ch, by * 8u,
-              (unsigned long)usb_config_bytes(settings.usb_rec_ch, by),
-              (unsigned long)usb_config_bytes(settings.usb_play_ch, by), USB_BUDGET_BYTES, by * 8u);
-    for (int p = 0; p <= (int)USB_PLAY_MAX; p++) {
-        int best = -1;
-        for (int r = 0; r <= (int)USB_REC_MAX; r++) if (usb_config_valid((uint8_t)r, (uint8_t)p, by)) best = r;
-        if (best >= 0) sb_printf(s, " %d+%d", best, p);
-    }
+    sb_printf(s, "rec=%u play=%u bits=%u", settings.usb_rec_ch, settings.usb_play_ch, settings.usb_bytes * 8u);
     return true;
 }
 
-// Front-panel display: screen off after an idle time. (No brightness control:
-// the backlight is always on, its GPIO is the PCM1808 SCKI.)
+// Front-panel display: backlight level and idle dimming.
 static bool cmd_display(args_t *a, sb_t *s) {
     for (int i = 1; i + 1 < a->n; i += 2) {
         int v = atoi(a->tok[i + 1]);
-        if (strcmp(a->tok[i], "off") == 0 || strcmp(a->tok[i], "dim") == 0) {
-            if (v < 0 || v > 240) return err(s, "off <minutes, 0 = never>");
+        if (strcmp(a->tok[i], "brightness") == 0) {
+            if (v < 5 || v > 100) return err(s, "brightness 5-100");
+            settings.lcd_brightness = (uint8_t)v;
+        } else if (strcmp(a->tok[i], "dim") == 0) {
+            if (v < 0 || v > 240) return err(s, "dim <minutes, 0 = never>");
             settings.lcd_dim_min = (uint8_t)v;
-        } else if (strcmp(a->tok[i], "brightness") == 0) {
-            return err(s, "no brightness control (backlight always on)");
         } else {
-            return err(s, "display [off <idle minutes>]");
+            return err(s, "display [brightness <5-100>] [dim <minutes>]");
         }
         settings_mark_dirty();
     }
-    if (a->n == 2) return err(s, "display [off <idle minutes>]");
-    sb_printf(s, "ok off=%u", settings.lcd_dim_min);
+    if (a->n == 2) return err(s, "display [brightness <5-100>] [dim <minutes>]");
+    sb_printf(s, "ok brightness=%u dim=%u", settings.lcd_brightness, settings.lcd_dim_min);
     return true;
 }
 
-// centre <n> [off|sum|extract] [focus 1-3] [remove <0-100>] [bass on|off]
-// n is either input of the pair (1/2, 3/4 ...).
-static bool cmd_centre(args_t *a, sb_t *s) {
-    int i;
-    if (a->n < 2 || !parse_index(a->tok[1], N_SRC, &i))
-        return err(s, "usage: centre <in> [off|sum|extract] [focus 1-3] [remove <0-100>] [bass on|off]");
-    mix_centre_t *c = &mixer.ctr[i / 2];
-    bool any = false;
-    for (int k = 2; k < a->n; k++) {
-        const char *t = a->tok[k];
-        int m = mixer_ctr_mode_parse(t);
-        if (m >= 0) {
-            if (m != CTR_OFF && c->mode == CTR_OFF) {
-                unsigned on = 0;
-                for (int p = 0; p < (int)N_PAIRS; p++) on += mixer.ctr[p].mode != CTR_OFF;
-                if (on >= CTR_MAX_ACTIVE) return err(s, "centre already on for 4 pairs (CPU limit)");
-            }
-            c->mode = (uint8_t)m;
-            any = true;
-            continue;
-        }
-        if (k + 1 >= a->n) return err(s, "missing value");
-        const char *v = a->tok[++k];
-        char *end;
-        if (strcmp(t, "focus") == 0) {
-            long f = strtol(v, &end, 10);
-            if (*end || f < 1 || f > 3) return err(s, "focus 1-3");
-            c->focus = (uint8_t)f;
-        } else if (strcmp(t, "remove") == 0) {
-            long r = strtol(v, &end, 10);
-            if (*end || r < 0 || r > 100) return err(s, "remove 0-100");
-            c->remove = (uint8_t)r;
-        } else if (strcmp(t, "bass") == 0) {
-            if (!parse_onoff(v, c->bass, &c->bass)) return err(s, "bass on|off");
+// spdif: the S/PDIF receiver and the clock master.
+static bool cmd_spdif(args_t *a, sb_t *s) {
+    if (a->n >= 2) return err(s, "spdif (status only)");
+    spdif_status_t sp;
+    spdif_status(&sp);
+    sb_printf(s, "ok state=%s locked=%s master=%s fs=%lu usb=%s switches=%lu", spdif_state_name(sp.state),
+              sp.locked ? "yes" : "no", sp.master ? "dir9001" : "pico", (unsigned long)sp.fs,
+              sp.usb_ok ? "ok" : "muted (not 48 kHz)", (unsigned long)sp.switches);
+    return true;
+}
+
+// hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]
+static bool cmd_hdmi(args_t *a, sb_t *s) {
+    static const char usage[] = "hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]";
+    if (a->n == 2) return err(s, usage);
+    for (int i = 1; i + 1 < a->n; i += 2) {
+        const char *k = a->tok[i], *v = a->tok[i + 1];
+        bool *flag = strcmp(k, "cec") == 0 ? &settings.cec_enabled
+                   : strcmp(k, "arc") == 0 ? &settings.cec_arc : NULL;
+        if (flag) {
+            if (!parse_onoff(v, *flag, flag)) return err(s, usage);
+        } else if (strcmp(k, "pa") == 0) {
+            uint16_t pa;
+            if (strcmp(v, "auto") == 0) settings.cec_pa = 0;
+            else if (cec_pa_parse(v, &pa) && pa != 0) settings.cec_pa = pa;
+            else return err(s, "pa auto|a.b.c.d (e.g. 2.0.0.0)");
         } else {
-            return err(s, "off|sum|extract|focus|remove|bass");
+            return err(s, usage);
         }
-        any = true;
+        settings_mark_dirty();
     }
-    if (any) changed();
-    int p = i / 2;
-    sb_printf(s, "ok ctr%d/%d %s focus=%u remove=%u bass=%s", 2 * p + 1, 2 * p + 2,
-              mixer_ctr_mode_name(c->mode), c->focus, c->remove, c->bass ? "on" : "off");
+    if (a->n > 1) hdmi_apply_settings();
+    hdmi_status_t h;
+    hdmi_status(&h);
+    char pa[16];
+    cec_pa_str(h.pa, pa, sizeof pa);
+    static const char *const pw[] = { "on", "standby", "waking", "going to standby" };
+    sb_printf(s, "ok cec=%s arc=%s tv=%s pa=%s%s la=%u arc_link=%s system_audio=%s tv_power=%s "
+                 "rx=%lu tx=%lu fail=%lu err=%lu",
+              settings.cec_enabled ? "on" : "off", settings.cec_arc ? "on" : "off",
+              h.tv ? "connected" : "none", pa,
+              h.pa == 0xFFFFu ? "" : (settings.cec_pa ? "(set)" : (h.pa_from_edid ? "(edid)" : "(guess)")),
+              h.la, h.arc ? "on" : (h.arc_refused ? "refused" : "off"), h.sam ? "on" : "off",
+              h.tv_power < 4 ? pw[h.tv_power] : "unknown",
+              (unsigned long)h.rx, (unsigned long)h.tx, (unsigned long)h.tx_fail, (unsigned long)h.errors);
     return true;
 }
 
 static const char help_text[] =
-    "commands:\n"
+    "commands (every channel is stereo):\n"
     "  status | state | meters | help\n"
-    "  hw [scan|dacs <0-8>]                          (converter boards)\n"
-    "  usbcfg [<rec ch> <play ch> [16|24]]           (USB format; re-enumerates)\n"
-    "  display [off <minutes>]                       (front panel: screen off when idle; 0 = never)\n"
-    "  in <n> [gain <dB>|up|down] [mute on|off|toggle] [pan <-100..100>]\n"
-    "         [send <bus> <dB>|on|off] [link on|off] [name <text>]   (n 1-26; 17+ = USB play)\n"
-    "  bus <main|aux1|aux2|aux3> [gain|mute|name ...]\n"
-    "  out <n> [gain|mute|name ...] [src none|in<n>|<bus>.l|<bus>.r|ctr<n>/<n+1>]   (n 1-16)\n"
-    "  centre <in> [off|sum|extract] [focus 1-3] [remove <0-100>] [bass on|off]\n"
-    "         (centre of an input pair; route it with src ctr1/2 ...)\n"
-    "  out <n> limit <-40..0>|off                    (output ceiling, dBFS)\n"
-    "  usb <n> [gain|mute|name|src ...]                                 (n 1-rec ch, record)\n"
-    "  master <dB>|up|down|mute|unmute\n"
-    "  select <n>|next|prev|master\n"
+    "  in <1-6|usb|spdif> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]   (5 usb, 6 spdif)\n"
+    "  master <dB>|up|down|mute|unmute|toggle\n"
+    "  out [gain <dB>] [mute on|off|toggle] [limit <-40..0>|off]   (the stereo output)\n"
+    "  select <1-6|usb|spdif>|next|prev|master                     (IR selection)\n"
+    "  spdif                                                       (S/PDIF receiver, clock master)\n"
+    "  hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]            (TV control)\n"
+    "  hw [scan]                                                    (ADC boards, clock)\n"
+    "  usbcfg [<rec 0|2> <play 0|2> [16|24]]                       (USB audio; re-enumerates)\n"
+    "  display [brightness <5-100>] [dim <minutes>]                (front panel; dim 0 = never)\n"
     "  wifi <ssid> [password] | wifi on|off|status\n"
     "  ir list | ir learn <action> | ir clear | ir defaults\n"
     "  save | defaults | reboot";
@@ -666,14 +568,13 @@ void control_exec(const char *line, char *reply, size_t cap) {
     else if (strcmp(c, "state") == 0) s.len = control_state_json(reply, cap);
     else if (strcmp(c, "meters") == 0) s.len = control_meters_json(reply, cap);
     else if (strcmp(c, "hw") == 0) cmd_hw(&a, &s);
+    else if (strcmp(c, "spdif") == 0) cmd_spdif(&a, &s);
+    else if (strcmp(c, "hdmi") == 0) cmd_hdmi(&a, &s);
     else if (strcmp(c, "usbcfg") == 0) cmd_usbcfg(&a, &s);
     else if (strcmp(c, "display") == 0) cmd_display(&a, &s);
     else if (strcmp(c, "in") == 0) cmd_in(&a, &s);
-    else if (strcmp(c, "centre") == 0 || strcmp(c, "center") == 0) cmd_centre(&a, &s);
-    else if (strcmp(c, "bus") == 0) cmd_bus(&a, &s);
     else if (strcmp(c, "master") == 0) cmd_master(&a, &s);
     else if (strcmp(c, "out") == 0) cmd_out(&a, &s);
-    else if (strcmp(c, "usb") == 0) cmd_usb(&a, &s);
     else if (strcmp(c, "select") == 0) cmd_select(&a, &s);
     else if (strcmp(c, "wifi") == 0) cmd_wifi(&a, &s);
     else if (strcmp(c, "ir") == 0) cmd_ir(&a, &s);
@@ -681,6 +582,7 @@ void control_exec(const char *line, char *reply, size_t cap) {
     else if (strcmp(c, "defaults") == 0) {
         settings_defaults();
         net_apply_settings();
+        hdmi_apply_settings();
         changed();
         sb_printf(&s, "ok");
     } else if (strcmp(c, "reboot") == 0) {
@@ -696,29 +598,23 @@ void control_exec(const char *line, char *reply, size_t cap) {
 // ---------------------------------------------------------------------------
 static void step_selected(float step) {
     if (selected < 0) {
-        mix_bus_t *m = &mixer.bus[0];
-        m->gain_db = mixer_clamp(m->gain_db + step, GAIN_MIN_DB, BUS_GAIN_MAX_DB);
+        mix_output_t *o = &mixer.out;
+        o->gain_db = mixer_clamp(o->gain_db + step, GAIN_MIN_DB, OUT_GAIN_MAX_DB);
     } else {
         mix_input_t *in = &mixer.in[selected];
         in->gain_db = mixer_clamp(in->gain_db + step, GAIN_MIN_DB, IN_GAIN_MAX_DB);
-        int p = mixer_link_partner(selected);
-        if (p >= 0 && in->link && mixer.in[p].link) mixer.in[p].gain_db = in->gain_db;
     }
     changed();
 }
 
 static void select_step(int dir) {
-    // Cycle master -> present inputs -> master, skipping link partners.
+    // Cycle master -> present inputs -> master.
     int i = selected;
-    for (int tries = 0; tries <= (int)N_SRC + 1; tries++) {
+    for (int tries = 0; tries <= (int)N_IN + 1; tries++) {
         i += dir;
-        if (i < -1) i = (int)N_SRC - 1;
-        if (i >= (int)N_SRC) i = -1;
-        if (i == -1) break;
-        if (!mixer_in_present[i]) continue;
-        int p = mixer_link_partner(i);
-        if (p >= 0 && p < i && mixer.in[i].link && mixer.in[p].link) continue;
-        break;
+        if (i < -1) i = (int)N_IN - 1;
+        if (i >= (int)N_IN) i = -1;
+        if (i == -1 || mixer_in_present[i]) break;
     }
     selected = i;
 }
@@ -731,14 +627,14 @@ void control_action(ir_action_t act, bool repeat) {
     switch (act) {
     case IR_ACT_MASTER_UP:
     case IR_ACT_MASTER_DOWN: {
-        mix_bus_t *m = &mixer.bus[0];
+        mix_output_t *o = &mixer.out;
         float step = act == IR_ACT_MASTER_UP ? STEP_DB : -STEP_DB;
-        m->gain_db = mixer_clamp(m->gain_db + step, GAIN_MIN_DB, BUS_GAIN_MAX_DB);
+        o->gain_db = mixer_clamp(o->gain_db + step, GAIN_MIN_DB, OUT_GAIN_MAX_DB);
         changed();
         break;
     }
     case IR_ACT_MASTER_MUTE:
-        mixer.bus[0].mute = !mixer.bus[0].mute;
+        mixer.out.mute = !mixer.out.mute;
         changed();
         break;
     case IR_ACT_SEL_PREV: select_step(-1); break;
@@ -746,18 +642,15 @@ void control_action(ir_action_t act, bool repeat) {
     case IR_ACT_SEL_UP: step_selected(STEP_DB); break;
     case IR_ACT_SEL_DOWN: step_selected(-STEP_DB); break;
     case IR_ACT_SEL_MUTE:
-        if (selected < 0) mixer.bus[0].mute = !mixer.bus[0].mute;
-        else {
-            mix_input_t *in = &mixer.in[selected];
-            in->mute = !in->mute;
-            int p = mixer_link_partner(selected);
-            if (p >= 0 && in->link && mixer.in[p].link) mixer.in[p].mute = in->mute;
-        }
+        if (selected < 0) mixer.out.mute = !mixer.out.mute;
+        else mixer.in[selected].mute = !mixer.in[selected].mute;
         changed();
         break;
     case IR_ACT_SEL_MASTER: selected = -1; break;
     default:
-        if (act >= IR_ACT_SEL_1 && act <= IR_ACT_SEL_9) selected = (int)(act - IR_ACT_SEL_1);
+        // Number keys: 1-4 = inputs, 5 = USB, 6 = S/PDIF; higher numbers are ignored.
+        if (act >= IR_ACT_SEL_1 && act <= IR_ACT_SEL_9 && (int)(act - IR_ACT_SEL_1) < (int)N_IN)
+            selected = (int)(act - IR_ACT_SEL_1);
         break;
     }
 }

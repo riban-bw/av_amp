@@ -10,12 +10,15 @@ test_usb_desc: test_usb_desc.c ../src/usb_descriptors.c ../src/usb_descriptors.h
 	$(CC) -O1 -g -Wall -Wno-unused -DCFG_TUSB_MCU=OPT_MCU_NONE -DCFG_TUSB_OS=OPT_OS_NONE -I host -I ../src -I $(SDK)/lib/tinyusb/src -o $@ test_usb_desc.c
 test_panel: test_panel.c ../src/panel_input.h
 	$(CC) $(CFLAGS) -o $@ test_panel.c
+test_cec: test_cec.c ../src/cec_bus.c ../src/cec_bus.h ../src/cec.c ../src/cec.h
+	$(CC) $(CFLAGS) -o $@ test_cec.c ../src/cec_bus.c ../src/cec.c
 
-run: test_engine pio_dump test_usb_desc test_panel
+run: test_engine pio_dump test_usb_desc test_panel test_cec
 	./test_engine
+	./test_cec
 	./test_panel
 	./test_usb_desc
 	python3 pio_sim.py
 clean:
-	rm -f test_engine pio_dump test_usb_desc test_panel
+	rm -f test_engine pio_dump test_usb_desc test_panel test_cec
 .PHONY: all run clean

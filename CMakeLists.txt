@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.13)
 
 # ---------------------------------------------------------------------------
-# Pico Mixer: instant-on 16-in / 16-out I2S mixer with USB audio, WiFi, BLE, IR
+# Pico Mixer: stereo 4-in mixer with USB audio, S/PDIF + HDMI ARC/CEC, WiFi, BLE, IR
 # ---------------------------------------------------------------------------
 # Board: pico2_w (default: WiFi, BLE and the web UI) or pico2 (no wireless chip).
 #   cmake -S . -B build-pico2 -DPICO_BOARD=pico2
@@ -42,6 +42,10 @@ add_executable(pico_mixer
     src/console.c
     src/settings.c
     src/ir_nec.c
+    src/cec_bus.c
+    src/cec.c
+    src/hdmi.c
+    src/spdif.c
     src/panel.c
     src/ui/ui.c
     src/ui/gfx.c
@@ -124,6 +128,8 @@ target_link_libraries(pico_mixer
     hardware_spi
     hardware_adc
     hardware_pwm
+    hardware_i2c
+    hardware_timer
     tinyusb_device
     tinyusb_board
 )
@@ -133,9 +139,9 @@ pico_enable_stdio_usb(pico_mixer 0)
 
 pico_set_program_name(pico_mixer "Pico Mixer")
 if(MIXER_WIRELESS)
-    pico_set_program_description(pico_mixer "16x16 I2S mixer with UAC2, WiFi, BLE and IR control")
+    pico_set_program_description(pico_mixer "Stereo mixer with UAC2, HDMI ARC/CEC, WiFi, BLE and IR control")
 else()
-    pico_set_program_description(pico_mixer "16x16 I2S mixer with UAC2 and IR control (no wireless)")
+    pico_set_program_description(pico_mixer "Stereo mixer with UAC2, HDMI ARC/CEC and IR control (no wireless)")
 endif()
 pico_set_program_version(pico_mixer "0.1.0")
 

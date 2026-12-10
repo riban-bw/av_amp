@@ -5,7 +5,8 @@ int main(void) {
     uint16_t rx[I2S_PROG_LEN], tx[I2S_PROG_LEN], scki[CLK_SCKI_PROG_LEN], bck[CLK_BCK_PROG_LEN];
     i2s_build_programs(rx, tx, PIN_BCK);
     i2s_build_clock_programs(scki, bck);
-    printf("{\"bclk\":%u,\"fs\":%u,\"loop\":%u,\"lanes\":%u,\"rx\":[", PIN_BCK, PIN_LRCK, I2S_FRAME_LOOP_COUNT, I2S_LANES);
+    printf("{\"bclk\":%u,\"fs\":%u,\"loop\":%u,\"rx_lanes\":%u,\"tx_lanes\":%u,\"rx\":[", PIN_BCK, PIN_LRCK,
+           I2S_FRAME_LOOP_COUNT, I2S_RX_LANES, I2S_TX_LANES);
     for (int i = 0; i < I2S_PROG_LEN; i++) printf("%s%u", i ? "," : "", rx[i]);
     printf("],\"tx\":[");
     for (int i = 0; i < I2S_PROG_LEN; i++) printf("%s%u", i ? "," : "", tx[i]);

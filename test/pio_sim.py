@@ -27,10 +27,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SYS_HZ = 153.6e6
 BCLK_HZ = 3.072e6
-SLOTS, BITS, LANES = 2, 32, 8
-CH = SLOTS * LANES
+SLOTS, BITS = 2, 32
+RX_LANES, TX_LANES = 4, 1          # four ADC data lines in, one DAC data line out
+RX_CH, TX_CH = SLOTS * RX_LANES, SLOTS * TX_LANES
 FRAME_BITS = SLOTS * BITS
-WORDS = FRAME_BITS * LANES // 32
+RX_WORDS = FRAME_BITS * RX_LANES // 32
+TX_WORDS = FRAME_BITS * TX_LANES // 32
 SYNC_CYCLES = 2
 
 failures = 0
@@ -44,18 +46,18 @@ def check(cond, msg):
 
 
 class Waveform:
-    """8-line I2S source. Bit n occupies [n*T, (n+1)*T); BCK falls at n*T
+    """4-line I2S source. Bit n occupies [n*T, (n+1)*T); BCK falls at n*T
     (data and LRCK change there) and rises at n*T + T/2 (converters sample there).
     frames[f][lane*2 + slot] is a 32-bit sample."""
 
     def __init__(self, frames, fs_mode, glitch_at_bit=None, phase0=None):
         self.T = SYS_HZ / BCLK_HZ                     # in sys cycles
         self.frames = frames
-        self.bits = []                                # per bit-time: 8-bit line pattern
+        self.bits = []                                # per bit-time: 4-bit line pattern
         for fr in frames:
             for slot in range(SLOTS):
                 for b in range(BITS - 1, -1, -1):
-                    self.bits.append(sum(((fr[l * 2 + slot] >> b) & 1) << l for l in range(LANES)))
+                    self.bits.append(sum(((fr[l * 2 + slot] >> b) & 1) << l for l in range(len(fr) // 2)))
         self.fs_mode = fs_mode
         self.glitch = glitch_at_bit
         self.phase0 = random.uniform(0, self.T) if phase0 is None else phase0
@@ -140,7 +142,7 @@ class SM:
                 self.pc = nxt
         elif op == 2:                                 # IN pins, n
             src, n = (w >> 5) & 7, w & 0x1F
-            assert src == 0 and n == LANES
+            assert src == 0 and n == RX_LANES
             self.isr = ((self.isr << n) | self.gpio(-1, cycle)) & 0xFFFFFFFF
             self.in_sample_times.append(cycle - SYNC_CYCLES)
             self.isr_n += n
@@ -150,11 +152,11 @@ class SM:
             self.pc = nxt
         elif op == 3:                                 # OUT dest, n
             dst, n = (w >> 5) & 7, w & 0x1F
-            assert n == LANES and dst == 0
+            assert n == TX_LANES and dst == 0
             if self.osr_n == 32:
                 self.osr = self.tx_words.pop(0) if self.tx_words else 0
                 self.osr_n = 0
-            bit = (self.osr >> (32 - n)) & 0xFF
+            bit = (self.osr >> (32 - n)) & ((1 << n) - 1)
             self.osr = (self.osr << n) & 0xFFFFFFFF
             self.osr_n += n
             self.out_pin = bit
@@ -263,27 +265,24 @@ def test_clock(dump):
     return lf[0], bck, lrck
 
 
-def rand_frames(n):
-    return [[random.getrandbits(24) << 8 for _ in range(CH)] for _ in range(n)]
+def rand_frames(n, ch):
+    return [[random.getrandbits(24) << 8 for _ in range(ch)] for _ in range(n)]
 
 
-def ref_pack(fr):
-    """Raw words for one frame, from the documented layout (independent of the C code)."""
-    raw = [0] * WORDS
+def ref_pack_tx(fr):
+    """Transmit words for one frame: left sample, then right (one line, MSB first)."""
+    return [fr[0], fr[1]]
+
+
+def ref_unpack_rx(raw):
+    """Samples from the receive words, from the documented layout (independent of
+    the C code): 8 bit-times per word, one per nibble, first in the top nibble."""
+    fr = [0] * RX_CH
     for t in range(FRAME_BITS):
         slot, bit = t // 32, 31 - t % 32
-        byte = sum(((fr[l * 2 + slot] >> bit) & 1) << l for l in range(LANES))
-        raw[t // 4] |= byte << (24 - 8 * (t % 4))
-    return raw
-
-
-def ref_unpack(raw):
-    fr = [0] * CH
-    for t in range(FRAME_BITS):
-        slot, bit = t // 32, 31 - t % 32
-        byte = (raw[t // 4] >> (24 - 8 * (t % 4))) & 0xFF
-        for l in range(LANES):
-            fr[l * 2 + slot] |= ((byte >> l) & 1) << bit
+        nib = (raw[t // 8] >> (28 - 4 * (t % 8))) & 0xF
+        for l in range(RX_LANES):
+            fr[l * 2 + slot] |= ((nib >> l) & 1) << bit
     return fr
 
 
@@ -294,7 +293,7 @@ def run(sm, frames):
 
 
 def test_rx(dump, fs_mode, phase0, glitch=False):
-    frames = rand_frames(12)
+    frames = rand_frames(12, RX_CH)
     glitch_bit = 5 * FRAME_BITS + 77 if glitch else None
     wave = Waveform(frames, fs_mode, glitch_bit, phase0)
     sm = SM(dump["rx"], dump["loop"], dump["bclk"], dump["fs"], wave)
@@ -310,7 +309,7 @@ def test_rx(dump, fs_mode, phase0, glitch=False):
     if not glitch:
         check(margin_ns >= 10.0, f"rx {fs_mode}: sampling only {margin_ns:.1f} ns from a data transition")
     # Captured frames must be whole frames of the source, in order.
-    got_frames = [ref_unpack(got[i:i + WORDS]) for i in range(0, len(got) - WORDS + 1, WORDS)]
+    got_frames = [ref_unpack_rx(got[i:i + RX_WORDS]) for i in range(0, len(got) - RX_WORDS + 1, RX_WORDS)]
     if glitch:
         # After the glitch the source slips one bit; require the last 4 frames to be exact.
         tail = got_frames[-4:]
@@ -328,9 +327,9 @@ def test_rx(dump, fs_mode, phase0, glitch=False):
 
 
 def test_tx(dump, fs_mode, phase0):
-    frames = rand_frames(10)
-    wave = Waveform([[0] * CH for _ in range(len(frames) + 2)], fs_mode, None, phase0)
-    words = [w for fr in frames for w in ref_pack(fr)]
+    frames = rand_frames(10, TX_CH)
+    wave = Waveform([[0] * RX_CH for _ in range(len(frames) + 2)], fs_mode, None, phase0)
+    words = [w for fr in frames for w in ref_pack_tx(fr)]
     sm = SM(dump["tx"], dump["loop"], dump["bclk"], dump["fs"], wave, tx_words=words)
     start = int(random.uniform(0, FRAME_BITS) * wave.T)
     end = int((len(frames) + 2) * FRAME_BITS * wave.T)
@@ -360,9 +359,9 @@ def test_tx(dump, fs_mode, phase0):
         if wave.fs(wave.rise_time(n)) and not wave.fs(wave.rise_time(n - 1)):
             bits = samples[n + 1:n + 1 + FRAME_BITS]
             if len(bits) == FRAME_BITS:
-                fr = [0] * CH
+                fr = [0] * TX_CH
                 for t, pat in enumerate(bits):
-                    for l in range(LANES):
+                    for l in range(TX_LANES):
                         fr[l * 2 + t // 32] |= ((pat >> l) & 1) << (31 - t % 32)
                 decoded.append(fr)
     nonzero = [f for f in decoded if any(f)]
@@ -379,13 +378,13 @@ def main():
     random.seed(1234)
     dump_exe = os.path.join(HERE, "pio_dump")
     dump = json.loads(subprocess.run([dump_exe], capture_output=True, text=True, check=True).stdout)
-    assert dump["lanes"] == LANES
+    assert dump["rx_lanes"] == RX_LANES and dump["tx_lanes"] == TX_LANES
     lrck_fall, bck, lrck = test_clock(dump)
     # The model waveform with the generator's timing: LRCK falls one bit before
     # the left MSB (bit 63 of the previous frame), BCK falls at the start of each bit.
     # (Only its position within a frame matters.)
     phase0 = (lrck_fall - (FRAME_BITS - 1) * 50) % (FRAME_BITS * 50)
-    ref = Waveform([[0] * CH], "lrck", None, phase0)
+    ref = Waveform([[0] * RX_CH], "lrck", None, phase0)
     span = range(lrck_fall, len(bck))
     check(all(ref.bclk(t) == bck[t] for t in span), "clock: generated BCK differs from the model")
     check(all(1 - ref.fs(t) == lrck[t] for t in span), "clock: generated LRCK differs from the model")
@@ -393,7 +392,7 @@ def main():
         margins = [test_rx(dump, mode, phase0) for _ in range(5)]
         test_rx(dump, mode, phase0, glitch=True)
         th = [test_tx(dump, mode, phase0) for _ in range(5)]
-        print(f"I2S 64fs, 8 lines: rx exact x5 (min sample margin {min(margins):.1f} ns), "
+        print(f"I2S 64fs, 4 lines in / 1 out: rx exact x5 (min sample margin {min(margins):.1f} ns), "
               f"rx recovers after lost BCK edge, tx exact x5 "
               f"(min set-up {min(t[0] for t in th):.1f} ns, hold {min(t[1] for t in th):.1f} ns)")
     print("\nALL PIO SIMULATION TESTS PASSED" if not failures else f"\n{failures} FAILURE(S)")
