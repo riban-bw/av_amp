@@ -88,3 +88,7 @@ python3 tools/make_hardware_doc.py # rebuild the wiring diagrams and BOM
 ### Pico 2 W version only
 * WiFi: `wifi <ssid> <password>`, then browse to `http://riban-av-amp.local/`.
 * BLE: connect to "riban AV Amp" and write commands to characteristic `9f3c0002-…`.
+
+## Gratitude
+
+If you find this app useful, feel free to make a gesture of your appreciation by [buying me a coffee](https://buymeacoffee.com/riban).

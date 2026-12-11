@@ -118,3 +118,20 @@ void i2s_build_clock_programs(uint16_t *scki, uint16_t *bck) {
         p[9] = ss(pio_encode_jmp_x_dec(base + 2), lr | 1u, 0);
     }
 }
+
+void i2s_build_spdif_program(uint16_t *p) {
+    p[0]  = pio_encode_in(pio_osr, 1);
+    p[1]  = pio_encode_mov(pio_y, pio_osr);
+    p[2]  = pio_encode_jmp_pin(12);
+    p[3]  = pio_encode_mov(pio_y, pio_x);
+    p[4]  = pio_encode_jmp_y_dec(4);
+    p[5]  = pio_encode_in(pio_null, 1);
+    p[6]  = pio_encode_mov(pio_y, pio_osr);
+    p[7]  = pio_encode_jmp_pin(10);
+    p[8]  = pio_encode_jmp_y_dec(7);
+    p[9]  = pio_encode_jmp(5);
+    p[10] = pio_encode_mov(pio_y, pio_x);
+    p[11] = pio_encode_jmp_y_dec(11);
+    p[12] = pio_encode_jmp_y_dec(2);
+    p[13] = pio_encode_jmp(0);
+}
