@@ -13,7 +13,11 @@ A 24V d.c. PSU powers everything.
 ## Clocks
 The Pico makes SCKI (12.288 MHz), BCK and LRCK at 48 kHz from its own crystal, with clk_sys at 153.6 MHz. These are the only clocks. The Pico decodes ARC and optical S/PDIF itself (a PIO receiver on one GPIO each) and converts them from the source's clock to 48 kHz with an adaptive resampler, so nothing switches and nothing pauses. USB audio at 44.1 kHz is resampled to 48 kHz.
 
-The design, assumptions and open questions are in [docs/DESIGN.md](docs/DESIGN.md). Wiring and parts are in `docs/hardware/index.html`. A browser emulator of the front panel, running the firmware's own menu code, is `docs/emulator/index.html`.
+The documentation is a set of web pages in `docs/`. Open `docs/index.html` in a browser, or publish `docs/` with GitHub Pages (Settings → Pages → Deploy from a branch → `main`, `/docs`). The site is then at https://riban-bw.github.io/av_amp/. The landing page links to:
+
+* the design, assumptions and open questions (`docs/design.html`, rendered from [docs/DESIGN.md](docs/DESIGN.md))
+* the wiring sheets, pinouts and parts list (`docs/hardware/index.html`, `docs/hardware/bom.csv`)
+* a browser emulator of the front panel, running the firmware's own menu code (`docs/emulator/index.html`)
 
 ## Build
 
@@ -51,6 +55,7 @@ make -C test                       # engine (incl. Dolby Digital end to end), AC
                                    # ffmpeg (and numpy)
 python3 tools/make_emulator.py     # rebuild the front-panel emulator (needs clang with wasm32)
 python3 tools/make_hardware_doc.py # rebuild the wiring diagrams and BOM
+python3 tools/make_design_doc.py   # render DESIGN.md and the docs landing page (needs python-markdown)
 ```
 
 ## Usage

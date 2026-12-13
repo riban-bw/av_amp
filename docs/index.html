@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>riban AV Amp documentation</title>
+<meta name="description" content="Documentation for the riban AV Amp: design, hardware and a front panel emulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121417);--ink:light-dark(#16181b,#e9e9e6);--dim:light-dark(#5d636b,#9aa1a9);--rule:light-dark(#dcdcd8,#2d3137);--panel:light-dark(#f4f3f0,#1b1e23);--acc:light-dark(#cf3a10,#ff7d54);--link:light-dark(#1554c0,#7eaaff)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif}
+a{color:var(--link)}
+a:hover{color:var(--acc)}
+nav.top{position:sticky;top:0;z-index:2;display:flex;gap:4px 22px;flex-wrap:wrap;align-items:baseline;padding:14px max(4vw,16px);background:var(--bg);border-bottom:1px solid var(--rule)}
+nav.top b{font-weight:600;margin-right:10px}
+nav.top a{text-decoration:none;color:var(--dim)}
+nav.top a[aria-current]{color:var(--ink);font-weight:600}
+nav.top a:hover{color:var(--acc)}
+code,pre{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.88em}
+code{background:var(--panel);padding:1px 4px;border-radius:3px}
+pre{background:var(--panel);padding:14px 16px;border-radius:6px;overflow-x:auto;line-height:1.35}
+pre code{background:none;padding:0;font-size:inherit}
+table{border-collapse:collapse;margin:14px 0;font-size:.93em;display:block;overflow-x:auto}
+th,td{border:1px solid var(--rule);padding:5px 10px;text-align:left;vertical-align:top}
+th{background:var(--panel);font-weight:600}
+hr{border:0;border-top:1px solid var(--rule);margin:32px 0}
+
+main{max-width:1080px;margin:0 auto;padding:clamp(28px,5vw,64px) max(4vw,16px) 80px}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px}
+.lede{font-size:18px;color:var(--dim);max-width:760px;margin:0 0 36px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+.card{display:block;padding:22px 22px 20px;border:1px solid var(--rule);border-radius:8px;text-decoration:none;color:var(--ink);background:var(--panel)}
+.card:hover{border-color:var(--acc);color:var(--ink)}
+.card h2{font-size:20px;margin:0 0 8px}
+.card p{margin:0;color:var(--dim);font-size:15px}
+.more{margin-top:36px;color:var(--dim);font-size:15px}
+</style>
+</head>
+<body>
+<nav class="top"><b>riban AV Amp</b><a href="index.html" aria-current=page>Home</a><a href="design.html">Design</a><a href="hardware/index.html">Hardware</a><a href="emulator/index.html">Emulator</a><a href="https://github.com/riban-bw/av_amp">Source</a></nav>
+<main><h1>riban AV Amp</h1><p class="lede">An audio-video amplifier built on a Raspberry Pi Pico 2 W: up to four analogue line inputs, HDMI ARC and optical S/PDIF with Dolby Digital 5.1, USB audio, HDMI CEC control and three stereo class-D amplifiers.</p><div class="cards"><a class="card" href="design.html"><h2>Design</h2><p>How it works: requirements, clocking, pins, digital inputs, firmware architecture, control interfaces, verification and open questions.</p></a><a class="card" href="hardware/index.html"><h2>Hardware</h2><p>Wiring sheets, connector pinouts and the parts list for building one.</p></a><a class="card" href="emulator/index.html"><h2>Front panel emulator</h2><p>The firmware's own menu code running in the browser: try the display, encoder and remote.</p></a><a class="card" href="hardware/bom.csv"><h2>Parts list (CSV)</h2><p>The bill of materials as a spreadsheet file.</p></a></div><p class="more">Firmware, tools and the source of these pages: <a href="https://github.com/riban-bw/av_amp">github.com/riban-bw/av_amp</a>.</p></main>
+</body>
+</html>

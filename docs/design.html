@@ -1,0 +1,1359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>riban AV Amp — Design</title>
+<meta name="description" content="Design of the riban AV Amp: hardware architecture, clocking, firmware, control interfaces, assumptions, verification and open questions.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121417);--ink:light-dark(#16181b,#e9e9e6);--dim:light-dark(#5d636b,#9aa1a9);--rule:light-dark(#dcdcd8,#2d3137);--panel:light-dark(#f4f3f0,#1b1e23);--acc:light-dark(#cf3a10,#ff7d54);--link:light-dark(#1554c0,#7eaaff)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif}
+a{color:var(--link)}
+a:hover{color:var(--acc)}
+nav.top{position:sticky;top:0;z-index:2;display:flex;gap:4px 22px;flex-wrap:wrap;align-items:baseline;padding:14px max(4vw,16px);background:var(--bg);border-bottom:1px solid var(--rule)}
+nav.top b{font-weight:600;margin-right:10px}
+nav.top a{text-decoration:none;color:var(--dim)}
+nav.top a[aria-current]{color:var(--ink);font-weight:600}
+nav.top a:hover{color:var(--acc)}
+code,pre{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.88em}
+code{background:var(--panel);padding:1px 4px;border-radius:3px}
+pre{background:var(--panel);padding:14px 16px;border-radius:6px;overflow-x:auto;line-height:1.35}
+pre code{background:none;padding:0;font-size:inherit}
+table{border-collapse:collapse;margin:14px 0;font-size:.93em;display:block;overflow-x:auto}
+th,td{border:1px solid var(--rule);padding:5px 10px;text-align:left;vertical-align:top}
+th{background:var(--panel);font-weight:600}
+hr{border:0;border-top:1px solid var(--rule);margin:32px 0}
+
+.layout{display:grid;grid-template-columns:minmax(200px,270px) minmax(0,1fr);gap:48px;max-width:1320px;margin:0 auto;padding:28px max(4vw,16px) 80px}
+aside{position:sticky;top:72px;align-self:start;max-height:calc(100vh - 90px);overflow-y:auto;font-size:14px;line-height:1.45}
+aside .toc ul{list-style:none;margin:0;padding:0}
+aside .toc ul ul{padding-left:14px;margin:2px 0 6px}
+aside .toc li{margin:3px 0}
+aside .toc a{text-decoration:none;color:var(--dim)}
+aside .toc a:hover{color:var(--acc)}
+aside .toc>ul>li>a{color:var(--ink);font-weight:600}
+main{max-width:900px}
+main h1{font-size:clamp(30px,4vw,42px);line-height:1.1;letter-spacing:-.02em;margin:0 0 18px}
+main h2{font-size:26px;margin:44px 0 12px;padding-top:8px;border-top:1px solid var(--rule)}
+hr+h2{border-top:0}
+main h3{font-size:19px;margin:30px 0 8px}
+main h2 a.hl,main h3 a.hl{color:inherit;text-decoration:none}
+@media (max-width:860px){.layout{grid-template-columns:1fr}aside{position:static;max-height:none}}
+</style>
+</head>
+<body>
+<nav class="top"><b>riban AV Amp</b><a href="index.html">Home</a><a href="design.html" aria-current=page>Design</a><a href="hardware/index.html">Hardware</a><a href="emulator/index.html">Emulator</a><a href="https://github.com/riban-bw/av_amp">Source</a></nav>
+<div class="layout"><aside><div class="toc"><div class="toc">
+<ul>
+<li><a href="#1-requirements-and-how-they-are-met">1. Requirements and how they are met</a></li>
+<li><a href="#2-hardware-architecture">2. Hardware architecture</a><ul>
+<li><a href="#21-clocking-the-pico-is-the-master">2.1 Clocking: the Pico is the master</a></li>
+<li><a href="#22-i2s-format">2.2 I²S format</a></li>
+<li><a href="#23-pin-allocation-pico-2-w">2.3 Pin allocation (Pico 2 W)</a></li>
+<li><a href="#24-converter-strapping">2.4 Converter strapping</a></li>
+<li><a href="#25-presence">2.5 Presence</a></li>
+<li><a href="#26-front-panel">2.6 Front panel</a></li>
+<li><a href="#27-power-and-speaker-outputs">2.7 Power and speaker outputs</a></li>
+<li><a href="#28-digital-inputs-and-hdmi">2.8 Digital inputs and HDMI</a></li>
+<li><a href="#29-board-option-pico-2-without-wireless">2.9 Board option: Pico 2 without wireless</a></li>
+</ul>
+</li>
+<li><a href="#3-firmware-architecture">3. Firmware architecture</a><ul>
+<li><a href="#31-core-1-audio-engine-audio_enginec">3.1 Core 1: audio engine (audio_engine.c)</a></li>
+<li><a href="#32-inter-core-data">3.2 Inter-core data</a></li>
+<li><a href="#33-core-0-control-super-loop-mainc">3.3 Core 0: control super-loop (main.c)</a></li>
+<li><a href="#34-hdmi-cec-cec_busc-cecc-hdmic">3.4 HDMI CEC (cec_bus.c, cec.c, hdmi.c)</a></li>
+<li><a href="#35-dolby-digital-iec61937h-ac3c">3.5 Dolby Digital (iec61937.h, ac3.c)</a></li>
+<li><a href="#36-usb-at-441-khz-usb_audioc-resamplec">3.6 USB at 44.1 kHz (usb_audio.c, resample.c)</a></li>
+<li><a href="#37-delays-audio_enginec">3.7 Delays (audio_engine.c)</a></li>
+<li><a href="#38-digital-input-decoding-and-resampling-spdif_rxh-asrch-spdifc">3.8 Digital input: decoding and resampling (spdif_rx.h, asrc.h, spdif.c)</a></li>
+</ul>
+</li>
+<li><a href="#4-mix-model">4. Mix model</a></li>
+<li><a href="#5-control-interfaces">5. Control interfaces</a><ul>
+<li><a href="#51-usb">5.1 USB</a></li>
+<li><a href="#52-wifi">5.2 WiFi</a></li>
+<li><a href="#53-bluetooth-le">5.3 Bluetooth LE</a></li>
+<li><a href="#54-infrared">5.4 Infrared</a></li>
+</ul>
+</li>
+<li><a href="#6-persistence">6. Persistence</a></li>
+<li><a href="#7-source-layout">7. Source layout</a></li>
+<li><a href="#8-assumptions-made">8. Assumptions made</a></li>
+<li><a href="#9-verification-plan">9. Verification plan</a></li>
+<li><a href="#10-open-questions">10. Open questions</a></li>
+</ul>
+</div>
+</div></aside><main><h1 id="riban-av-amp-design">riban AV Amp — Design</h1>
+<p>An audio-video amplifier that also mixes its line inputs. 5.1 output is supported for Dolby Digital (AC-3). Each output feeds a TPA3116D2 amplifier channel (three stereo modules). Up to four stereo analogue inputs (the number is set when the firmware is built) are converted to 24-bit 48kHz digital audio and summed to a single stereo mix. A class-compliant USB audio interface (44.1 or 48kHz) provides another audio input and output which mirrors the main stereo output mix. A digital input takes the TV's sound over HDMI ARC (Audio Return Channel) or an optical S/PDIF source, PCM or Dolby Digital (AC-3, decoded to the 5.1 outputs). A HDMI socket allows connection to a TV that provides CEC control (volume and mute) and ARC. Each input has gain and mute. The output has a master level, mute and limit, and each of the six outputs has a trim and a delay (speaker distance). The digital input has a lip-sync delay. It may be controlled from a front panel (2.4-inch display with a dimmable backlight, rotary encoder and button), an IR remote, the TV's remote over HDMI CEC and a USB serial console. If the Pico 2 W is used, WiFi (web UI) and Bluetooth LE may also be used. A 24V d.c. PSU powers everything.</p>
+<p><strong>The Pico makes every clock</strong> (48 kHz). The digital inputs (ARC and optical) each go straight to a GPIO: the Pico recovers the bits with PIO, decodes the frames and converts the audio from the source's clock to its own 48 kHz with an adaptive resampler, so the other inputs and USB never pause. Whichever input has a signal plays, ARC first.</p>
+<p>An <strong>HDMI port with CEC</strong> makes the amplifier the TV's Audio System: the TV's remote sets the master level and mute, and the amplifier starts ARC. The TV's sound arrives over ARC on HDMI pin 14, through a small line receiver (U5). The amplifier has no standby: it is always on.</p>
+<p>It can be controlled from a <strong>front panel</strong> (2.4-inch display and rotary encoder), an <strong>infrared remote</strong>, the <strong>TV remote</strong> (HDMI CEC), <strong>WiFi</strong> (web UI + HTTP API), <strong>Bluetooth LE</strong> and a <strong>USB serial console</strong>. It also appears on a computer as a <strong>class-compliant USB Audio 2.0 interface</strong> at 44.1 or 48 kHz (the computer chooses): stereo playback in, stereo record of the mix out.</p>
+<p>The number of ADC boards (0–4) is a build setting (<code>cmake -DAMP_ADCS=n</code>, default 4); nothing is detected at run time. The digital input ("TV") is input 1, the line inputs follow, USB is last.</p>
+<hr />
+<h2 id="1-requirements-and-how-they-are-met">1. Requirements and how they are met</h2>
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Design decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stereo inputs</td>
+<td>Inputs and USB are stereo pairs throughout: one gain and mute per pair, no pan or balance. They mix into the front pair.</td>
+</tr>
+<tr>
+<td>6 stereo in, 5.1 out</td>
+<td>Up to 4 ADC data lines into <strong>one</strong> PIO state machine (<code>in pins, 4</code>), the two digital input lines into two receiver machines, 3 DAC data lines (GP8 front, GP17 centre/LFE, GP12 surround) out of three more (<code>out pins, 1</code>, started in the same cycle); USB playback is the fifth input.</td>
+</tr>
+<tr>
+<td>Dolby Digital</td>
+<td>IEC 61937 bursts are found in the digital input's data; an A/52 decoder on core 1 (thread mode, pre-empted by the mix interrupt) decodes 5.1, 32–48 kHz, all channel modes, with dynamic range control (on by default). The TV is told over CEC that the amplifier takes AC-3.</td>
+</tr>
+<tr>
+<td>Instant-on</td>
+<td>No OS; the audio engine starts within a few ms of power-up, before USB, WiFi or BLE. The output fades in from silence. An RC delay holds the DAC's XSMT soft mute for about 120 ms after power-up and mutes it as the supply falls.</td>
+</tr>
+<tr>
+<td>Level control</td>
+<td>Gain (−80…+24 dB) and mute per input; master level (−80…+12 dB), mute and output limit. All changes are smoothed (no zipper noise).</td>
+</tr>
+<tr>
+<td>One clock for everything</td>
+<td><strong>The Pico is the only master</strong> (clk_sys 153.6 MHz = 3200 fs; PIO makes SCKI 256 fs, BCK 64 fs, LRCK at 48 kHz) for every converter. All converters are slaves. The digital input keeps its own clock and is resampled (§3.8).</td>
+</tr>
+<tr>
+<td>Speakers</td>
+<td>Three TPA3116D2 stereo amplifier modules (front, centre + LFE, surround), each fed from its DAC's output sockets. Their CS pins (the chip's MUTE) are held high until about 1 s after the 24 V supply is good and pulled high as soon as it falls, so no speaker relay is needed. The output limit (default −3 dBFS) keeps them out of clipping.</td>
+</tr>
+<tr>
+<td>Delays</td>
+<td>Lip-sync for Dolby Digital from the digital input, 0–250 ms (held while still compressed; PCM is not delayed). Per-output delay 0–20 ms in 0.1 ms steps for speaker distance.</td>
+</tr>
+<tr>
+<td>Digital input</td>
+<td>HDMI ARC (pin 14, through a self-biased 74HCU04 receiver) on GP13 and an optical TOSLINK receiver on GP10. A PIO machine per line recovers the biphase-mark bits; core 1 decodes the frames and an adaptive resampler converts them to 48 kHz. ARC plays first, then optical. 32–96 kHz, PCM or Dolby Digital.</td>
+</tr>
+<tr>
+<td>HDMI</td>
+<td>CEC (Audio System, logical address 5) on GP11, bit-banged from GPIO interrupts and a hardware alarm. TV remote volume/mute → master. ARC started over CEC; pin 14 is decoded as the digital input. EDID read over DDC for the physical address.</td>
+</tr>
+<tr>
+<td>Always on</td>
+<td>No standby or power-down mode. The TV going to standby ends system audio and ARC; the amplifier keeps running.</td>
+</tr>
+<tr>
+<td>Remote control</td>
+<td>IR (NEC, learnable keys), WiFi web UI and HTTP API, BLE GATT, USB console: one command language.</td>
+</tr>
+<tr>
+<td>Front panel</td>
+<td>ST7789 320 × 240 display with PWM backlight (brightness setting, dims when idle), EC11 encoder, back key.</td>
+</tr>
+<tr>
+<td>USB audio</td>
+<td>UAC2 Full Speed, asynchronous, 44.1 or 48 kHz as the computer chooses. Stereo playback (the last input, "USB") and stereo record (the mix folded to stereo, before trims and the output limit), either one switchable off; 16 or 24-bit. At 44.1 kHz a fixed 147:160 resampler bridges it to the clocks' 48 kHz; it never pauses.</td>
+</tr>
+<tr>
+<td>Settings survive power-off</td>
+<td>Stored in flash with a CRC, saved a few seconds after the last change.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="2-hardware-architecture">2. Hardware architecture</h2>
+<pre><code>  Pico 2 W, clk_sys 153.6 MHz = 3200 fs, PIO2 (the only clock master):
+     GP9 SCKI 256 fs ─► R23 ─┐  GP14 BCK ─► R24 ─┐  GP15 LRCK ─► R25 ─┐   (GP14/15 read back by the I²S machines)
+                             ▼                   ▼                    ▼
+                              U2, U3 74LVC245A ──► every converter
+  In 1 ─► ADC 1 ─► DOUT ─► GP4 ┐
+  In 2 ─► ADC 2 ─► DOUT ─► GP5 │   (all PCM1808s slave: MD1 = MD0 = 0)
+  In 3 ─► ADC 3 ─► DOUT ─► GP6 ├─► Pico 2 W ──► GP8  ─► DAC 1 (PCM5102A) ─► Front L/R (RCA)  ─► A2 TPA3116D2 ─► speakers
+  In 4 ─► ADC 4 ─► DOUT ─► GP7 ┘      │    ├─► GP17 ─► DAC 2 ─► Centre, LFE (RCA) ─► A3 TPA3116D2 ─► speakers
+                                      │    └─► GP12 ─► DAC 3 ─► Surround L/R (RCA) ─► A4 TPA3116D2 ─► speakers
+  optical ─► TOSLINK receiver (M7) ─► GP10 ┐  PIO receivers, decoded and resampled to 48 kHz on core 1
+  HDMI pin 14 (ARC) ─► U5 74HCU04 ─► GP13 ┘  (PCM, or IEC 61937 Dolby Digital decoded on core 1)
+                                      ├─ HDMI: CEC (GP11), DDC/EDID (GP18/19 via level shifter; also detects the TV)
+                                      ├─ RC delay ─► XSMT (soft mute, all three DACs)
+                                      ├─ IR receiver (GP20)
+                                      ├─ Front panel: ST7789 (SPI1) + backlight PWM (GP21) + EC11 + keys
+                                      ├─ USB (UAC2 stereo play/record at 44.1/48 kHz + CDC console)
+                                      └─ WiFi / BLE (on-module CYW43439)
+</code></pre>
+<p>Full wiring diagrams, connector pinouts and the BOM are in
+<a href="hardware/index.html"><code>docs/hardware/index.html</code></a>, generated by
+<code>tools/make_hardware_doc.py</code> (the BOM is also in <code>docs/hardware/bom.csv</code>).</p>
+<h3 id="21-clocking-the-pico-is-the-master">2.1 Clocking: the Pico is the master</h3>
+<ul>
+<li><strong>Where the clocks come from.</strong> The RP2350's 12 MHz crystal can make exact
+  48 kHz-family clocks only with its PLL at 1536 MHz (128 × 12 MHz = 125 ×
+  12.288 MHz). The firmware runs clk_sys at 1536 / 5 / 2 = <strong>153.6 MHz = 3200 fs</strong>
+  (set in <code>CMakeLists.txt</code>; 2.4 % above the 150 MHz default), and two PIO2 state
+  machines, started in the same cycle, make:</li>
+<li><strong>BCK = 64 fs = 3.072 MHz</strong>: exactly 50 cycles, 25 high and 25 low (GP14);</li>
+<li><strong>LRCK = 48 kHz</strong>: changes with BCK falling, low for the left 32 bits (GP15);</li>
+<li><strong>SCKI = 256 fs = 12.288 MHz</strong> (GP9): 153.6 / 12.288 = 12.5, so the periods
+    alternate 12 and 13 cycles (±3.3 ns of fixed, repeating jitter; high and low
+    at least 39 ns, duty 46–54 %).</li>
+<li><strong>Why the SCKI pattern should be harmless.</strong> The PCM1808 divides SCKI by 4 to
+  clock its 64 fs delta-sigma modulator, and every 4 SCKI periods are exactly 50
+  cycles, the same as one BCK. So the modulator's own clock is perfectly even;
+  the 12/13 pattern sits at 6.144 MHz, far outside the audio band. This is a
+  reasoned expectation: compare noise floor and spurs against a crystal
+  oscillator on the bench (section 9).</li>
+<li><strong>PCM1808</strong> (<a href="https://www.ti.com/lit/ds/symlink/pcm1808.pdf">TI SLES177</a>): all
+  four are slaves (MD1 = MD0 = 0), which accepts 256, 384 or 512 fs SCKI and
+  detects the ratio itself. A PCM1808 starts 1024 SCKI + 8960/fs (≈ 190 ms)
+  after SCKI appears, so the firmware scans for ADC boards 250 ms after starting
+  the clocks.</li>
+<li><strong>PCM5102A</strong> is slave only and needs <strong>no system clock</strong>: with SCK tied low,
+  its internal PLL derives one from BCK
+  (<a href="https://www.ti.com/lit/pdf/slas859">TI SLAS859</a>).</li>
+<li><strong>The digital input is not a clock source.</strong> Its audio is resampled to the
+  Pico's 48 kHz (§3.8), so nothing ever switches and the analogue inputs and
+  USB carry on whatever the digital input does. (An earlier design let a
+  DIR9001 receiver clock everything through a 74AC157 multiplexer; that needed
+  six pins, a 300 ms fade-and-switch on every change and paused USB at other
+  rates.)</li>
+<li><strong>Receive and transmit</strong> state machines (PIO0, PIO1) follow BCK and LRCK by
+  reading back the clock pins, GP14 and GP15, which PIO2 drives.</li>
+<li><strong>Clock quality.</strong> The clocks inherit the RP2350 PLL's jitter, which is not
+  specified and is surely worse than a dedicated audio oscillator; it may cost a
+  little of the PCM1808's ≈ 99 dB dynamic range. The DAC re-derives its clock
+  with its own PLL from BCK.</li>
+<li><strong>Distribution</strong>: the four ADCs need SCKI, BCK and LRCK and the three DACs
+  BCK and LRCK: all 16 channels of two 74LVC245A buffers (DIR tied high,
+  one-way). GP9 (SCKI) drives U2 A1–A4, GP14 (BCK) U2 A5–A8, U3 A5 and A7,
+  GP15 (LRCK) U3 A1–A4, A6 and A8, each through 33 Ω (R23–R25). Every buffer
+  output drives one converter through 47 Ω, except U3 B7 (BCK) and B8 (LRCK),
+  which each feed DACs 2 and 3, split after the resistor (short leads, 3 MHz
+  and 48 kHz: well within the 74LVC245A's drive).</li>
+<li>If clk_sys is not 153.6 MHz the firmware refuses to start the clocks, and
+  <code>hw</code> reports <code>clock=MISSING</code>.</li>
+</ul>
+<h3 id="22-i2s-format">2.2 I²S format</h3>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sample rate</td>
+<td>48 kHz always (the digital input, 32–96 kHz, is resampled)</td>
+</tr>
+<tr>
+<td>Frame</td>
+<td>64 BCK: left 32 bits, right 32 bits (from PIO2)</td>
+</tr>
+<tr>
+<td>Data</td>
+<td>24-bit, MSB first, I²S (1 BCK delay after LRCK edge); PCM1808 FMT = 0; PCM5102A FMT = 0</td>
+</tr>
+<tr>
+<td>LRCK</td>
+<td>Low = left. The Pico inverts its LRCK input (<code>gpio_set_inover</code>) so the PIO frame sync is high during the left slot.</td>
+</tr>
+<tr>
+<td>Capture</td>
+<td>The Pico samples on BCK rising edges. The ADCs change data on falling edges, leaving about 150 ns of margin.</td>
+</tr>
+<tr>
+<td>Launch</td>
+<td>The Pico launches DAC data on BCK falling edges: ≈ 137 ns set-up and ≈ 189 ns hold at the DAC (simulated).</td>
+</tr>
+<tr>
+<td>Frame check</td>
+<td>Every frame the PIO checks LRCK at the last bit and re-synchronises if a BCK edge was lost.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="23-pin-allocation-pico-2-w">2.3 Pin allocation (Pico 2 W)</h3>
+<table>
+<thead>
+<tr>
+<th>GPIO</th>
+<th>Function</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GP0 / GP1</td>
+<td>Front-panel encoder A / B (10k pull-ups, 10 nF)</td>
+</tr>
+<tr>
+<td>GP2, GP3</td>
+<td>Free</td>
+</tr>
+<tr>
+<td>GP4–GP7</td>
+<td>ADC data lines 1–4 (internal pull-ups; consecutive pins are required)</td>
+</tr>
+<tr>
+<td>GP8</td>
+<td>DAC 1 data line, front L/R (through 33 Ω)</td>
+</tr>
+<tr>
+<td>GP9</td>
+<td>SCKI out, 12.288 MHz (PIO2), through R23 to U2 A1–A4</td>
+</tr>
+<tr>
+<td>GP10</td>
+<td>Optical S/PDIF in: the TOSLINK receiver M7's output through R38 33 Ω (PIO0 SM1)</td>
+</tr>
+<tr>
+<td>GP11</td>
+<td>HDMI CEC (pin 13), open drain through 100 Ω; 27 kΩ pull-up to 3.3 V through a Schottky</td>
+</tr>
+<tr>
+<td>GP12</td>
+<td>DAC 3 data line, surround L/R (through 33 Ω)</td>
+</tr>
+<tr>
+<td>GP13</td>
+<td>HDMI ARC in: the ARC receiver U5's output through R37 33 Ω (PIO0 SM2)</td>
+</tr>
+<tr>
+<td>GP14 / GP15</td>
+<td>BCK / LRCK out (PIO2 side-set) through R24 / R25 to U2, U3; read back by the I²S machines</td>
+</tr>
+<tr>
+<td>GP16</td>
+<td>HDMI hot plug (pin 19) through R31 15 kΩ / R32 22 kΩ (5 V → 3.0 V)</td>
+</tr>
+<tr>
+<td>GP17</td>
+<td>DAC 2 data line, centre (left slot) / LFE (right slot) (through 33 Ω)</td>
+</tr>
+<tr>
+<td>GP18 / GP19</td>
+<td>I2C1 SDA / SCL: HDMI DDC through a BSS138 level shifter (EDID)</td>
+</tr>
+<tr>
+<td>GP20</td>
+<td>IR receiver output (active low)</td>
+</tr>
+<tr>
+<td>GP21</td>
+<td>Display backlight PWM, 25 kHz, through PNP Q1 (low = on)</td>
+</tr>
+<tr>
+<td>GP22</td>
+<td>Display DC</td>
+</tr>
+<tr>
+<td>GP26 / GP27</td>
+<td>SPI1 SCK / TX to the display (mode 3; CS tied low)</td>
+</tr>
+<tr>
+<td>GP28</td>
+<td>ADC2: PUSH (select) and BACK buttons on a resistor ladder</td>
+</tr>
+<tr>
+<td>GP23–25, GP29</td>
+<td>Used internally by the CYW43439</td>
+</tr>
+</tbody>
+</table>
+<p>All of these are in <code>src/board_config.h</code>. Both converters are configured by
+pins; the only I²C is the HDMI DDC bus, used to read the TV's EDID. The debug UART was given up for the encoder; the console and
+<code>printf</code> output are on USB CDC.</p>
+<h3 id="24-converter-strapping">2.4 Converter strapping</h3>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Pin</th>
+<th>Setting</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>all PCM1808</td>
+<td>MD1/MD0</td>
+<td>0/0: slave (SCKI ratio detected)</td>
+</tr>
+<tr>
+<td>all PCM1808</td>
+<td>FMT</td>
+<td>0 (I²S)</td>
+</tr>
+<tr>
+<td>all PCM1808</td>
+<td>SCKI</td>
+<td>256 fs (12.288 MHz) from GP9 through U2</td>
+</tr>
+<tr>
+<td>PCM5102A</td>
+<td>SCK</td>
+<td>GND (internal PLL from BCK)</td>
+</tr>
+<tr>
+<td>PCM5102A</td>
+<td>FMT, FLT, DEMP</td>
+<td>0 (I²S, normal-latency filter, no de-emphasis)</td>
+</tr>
+<tr>
+<td>PCM5102A</td>
+<td>XSMT</td>
+<td>R1 100k / C17 1 µF delay from 3V3_A, D2 discharge</td>
+</tr>
+</tbody>
+</table>
+<p>Most PCM1808 and PCM5102A breakout boards have solder jumpers for these pins.</p>
+<h3 id="25-presence">2.5 Presence</h3>
+<ul>
+<li><strong>ADCs</strong>: the number fitted is a build setting, <code>AMP_ADCS</code> (0–4, default
+  4; <code>cmake -S . -B build -DAMP_ADCS=2</code>). They fill data lines GP4 upwards,
+  and those inputs are always present. Unused data lines keep their pull-ups
+  and are ignored. (Earlier firmware detected the boards from their data
+  lines; that is gone.)</li>
+<li><strong>DACs</strong>: a PCM5102A cannot be read back; all three are assumed fitted
+  (a missing one just leaves its outputs silent).</li>
+<li><strong>USB</strong>: the USB input is present while USB playback is enabled.</li>
+<li><strong>Digital input</strong>: present (and unmuted) only while ARC or optical has a
+  signal and the resampler is running (<code>spdif.c</code>).</li>
+</ul>
+<p>Absent inputs are still processed, since that costs very little. The UI hides
+them by default.</p>
+<h3 id="26-front-panel">2.6 Front panel</h3>
+<p>A 2.4-inch ST7789 module with an EC11 encoder on one 12-way header (GND, VCC,
+SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, BACK). PUSH is the encoder's push switch
+(select) and BACK a separate button.</p>
+<ul>
+<li><strong>CS</strong> is tied to GND, so the SPI runs in mode 3 (the ST7789 needs that when
+  CS never rises). <strong>RES</strong> has an RC power-on reset; the firmware also sends
+  SWRESET, and DISPON once the first frame is in.</li>
+<li><strong>Backlight</strong>: BLK is driven by PNP Q1 from 3V3_A, switched by 25 kHz PWM on
+  GP21 with a gamma-2.2 curve and a short fade. The brightness is a setting
+  (5–100 %, default 80 %). Three timers, each 1–240 min or OFF:</li>
+<li><strong>Dim when idle</strong> (<code>display dim</code>, default 5 min): no touch → 8 %.</li>
+<li><strong>Blank when idle</strong> (<code>display blank</code>, default OFF): no touch → backlight off.</li>
+<li><strong>Blank when silent</strong> (<code>display silent</code>, default 10 min): no touch <em>and</em>
+    no audio (every input and output below −60 dBFS) → off. Audio returning
+    lights it again.</li>
+</ul>
+<p>The first touch after dimming or blanking only wakes the display. R13 holds
+  BLK low, so the backlight stays dark until the first frame is drawn.
+* <strong>Keys</strong>: PUSH and BACK pull one ADC pin down through 10k and 33k against a 10k
+  pull-up: 3.30 V idle, 2.53 V BACK, 1.65 V PUSH, 1.43 V both. Sampled every 5 ms,
+  accepted after three equal readings.
+* <strong>Encoder</strong>: GPIO edge interrupts on both lines, decoded with a transition
+  table (bounce cancels itself), 4 transitions per detent.
+* <strong>Display</strong>: a 150 KB RGB565 framebuffer, sent by DMA in 16-bit SPI frames.
+  The UI redraws only between transfers, at up to 25 fps, so frames never tear.</p>
+<p><strong>Menu</strong> (<code>src/ui/ui.c</code>, portable C, no SDK calls). The home screen shows the
+master level in large type, six output meters (front, centre/LFE and surround
+pairs) and a stereo meter pair for each input, labelled TV, 1–4, USB. With
+meters off (<code>display meters off</code>) it shows what the TV input receives and the
+labels only, and the other screens drop their meters. Turning the knob there
+sets the master level and BACK mutes it. A press opens the menu, which lists
+the screens only (their values are inside):</p>
+<table>
+<thead>
+<tr>
+<th>Screen</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Inputs</td>
+<td>TV (the digital input) first (always listed, dim without a signal), the line inputs, then USB while playback is on, with name, L/R meters, gain and mute. Press opens the input strip: Name, Gain, Mute, and for TV which input plays (ARC or optical) and its rate. Name opens a list: the factory name, Custom..., and common sources (TV, Blu-ray, DVD, CD, Streamer, Turntable, Tuner, Radio, Tape, Games console, PC, Laptop, Phone, Tablet, Satellite, Cable box, Media player, Projector, DAC, Microphone, Aux). Custom dials a name in (up to 15 characters): turn through OK, DEL, space, letters, digits and punctuation; press adds, OK saves, BACK cancels.</td>
+</tr>
+<tr>
+<td>Output (5.1)</td>
+<td>Level, Mute, Limit (off, −1…−40 dBFS), a trim per output (−20…+10 dB), Dolby compression on/off, with six meters.</td>
+</tr>
+<tr>
+<td>Delay</td>
+<td>Lip-sync for Dolby Digital (0–250 ms, 10 ms steps) and one delay per output (0–20 ms, 0.1 ms steps).</td>
+</tr>
+<tr>
+<td>TV</td>
+<td>Which digital input plays (ARC or optical) and its rate, or "no signal"; format (PCM, "Dolby 3/2.1", unsupported); whether USB audio is resampled; TV connection and address, ARC, TV speakers; CEC on/off.</td>
+</tr>
+<tr>
+<td>USB audio</td>
+<td>Playback on/off, record on/off, 16/24-bit, Apply (re-enumerates).</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>WiFi state, network, address, Bluetooth, WiFi on/off.</td>
+</tr>
+<tr>
+<td>Display</td>
+<td>Brightness; dim when idle, blank when idle, blank when silent (OFF, 1 min … 4 h); level meters on/off.</td>
+</tr>
+<tr>
+<td>Info</td>
+<td>Name and firmware version, audio clock, health (peak audio load, Dolby decoder load and errors, dropouts, clipped samples), time running, copyright.</td>
+</tr>
+</tbody>
+</table>
+<p>Turning faster takes bigger steps (×2, ×4). Press starts and ends editing a
+value. BACK, or holding the knob for 0.6 s, goes back. After 30 s untouched the
+panel returns home. The menu changes nothing directly: it issues the same text
+commands as the web UI, BLE and the console. Settings save themselves 3 s after
+the last change (<code>save</code> on the console forces it), so the menu has no Save entry.</p>
+<p><strong>Emulator.</strong> <code>tools/make_emulator.py</code> compiles <code>ui.c</code>, <code>gfx.c</code>, the fonts,
+<code>mixer.c</code> and <code>control.c</code> unchanged to WebAssembly with plain clang (a small
+libc and stand-ins for flash, USB, WiFi and I²S are in <code>emu/</code>). The output is
+one page, <code>docs/emulator/index.html</code>, with simulated test signals and the
+backlight level shown as screen brightness.</p>
+<h3 id="27-power-and-speaker-outputs">2.7 Power and speaker outputs</h3>
+<p>One 24 V supply (9.2 A, 220 W, 4-pin KPPX plug) feeds everything through a
+10 A fuse. Three TPA3116D2 stereo amplifier modules (2 × 50 W rated; about
+2 × 30 W into 8 Ω on 24 V before clipping) take it directly, each through its
+own terminal; an LM2596 buck module makes 5.15 V for the amplifier, filtered by an
+LC stage (22 µH, 470 µF) and fused by a 1 A PPTC. The amplifier draws about 0.1 A
+from 24 V; each amplifier up to about 2.9 A at full continuous power.</p>
+<p>Each DAC feeds its RCA line outputs and, wired in parallel from the back of
+those sockets, its amplifier: A2 front, A3 centre (left) and LFE (right, for a
+passive subwoofer), A4 surround. Line outputs and amplifiers share the master
+level, trims, delays and limit.</p>
+<p><strong>Amplifier mute, no relay.</strong> Each module brings out CS, the TPA3116D2's
+MUTE input (high = outputs Hi-Z, low = play; TTL levels, tolerant up to AVCC).
+All three share AMP_MUTE, driven without a GPIO: an LM393 (U4) compares the
+24 V rail (through a 100k/36k divider, with 240k hysteresis) and a delayed copy
+of it (1M/330k with 2.2 µF, about 1 s) against a 5.1 V zener. Its
+open-collector outputs, wired together and pulled up to +5V by 10k, make READY,
+high about 1 s after power-up and low as soon as the rail falls below about
+19.3 V (high again above about 21.4 V), while the modules still have power. Q2
+(BC547, 22k base resistor) inverts READY into AMP_MUTE, pulled up to +5V by
+2.2k: the modules play only while READY is high, and stay muted whenever U4
+isn't running (fail-safe). 2.2k is strong enough to override a pull-down that
+a module may fit to MUTE. The TPA3116D2 mutes and un-mutes without a thump,
+so the earlier speaker relay (K1 and the speaker terminal pair) is gone; the
+speakers connect straight to the modules.</p>
+<p><strong>DAC soft mute stays.</strong> XSMT (RC delay, about 120 ms) still mutes the DACs at
+power-up and as the supply falls: it covers the RCA line outputs, which the
+amplifier enable does not, and it is three parts.</p>
+<p><strong>Output limit.</strong> The output has a hard ceiling (<code>out limit &lt;-40..0&gt;</code>, in dBFS;
+<code>off</code> = full scale), applied in the engine after the master gain. It defaults
+to −3 dBFS: with the amplifier at 20 dB gain, the PCM5102A's 2.1 V rms full
+scale would otherwise drive it about 2 dB into clipping on a 24 V supply. It is
+a safety ceiling, not a compressor; set levels so it rarely acts. USB record
+gets the mix before the limit.</p>
+<h3 id="28-digital-inputs-and-hdmi">2.8 Digital inputs and HDMI</h3>
+<p><strong>Why decode in the Pico.</strong> S/PDIF and ARC carry their own clock. Mixing them
+with the ADCs needs either one shared clock or sample-rate conversion. An
+earlier design shared the clock (a DIR9001 receiver clocked every converter
+while it was locked); this one converts: the Pico recovers the bits itself
+and an adaptive resampler (§3.8) brings the audio to its 48 kHz. That frees
+six GPIOs, removes the receiver module, the clock multiplexer and every clock
+switch (with its fade and its 300 ms of silence), keeps USB running at any
+source rate, and lets ARC come in on its own pin instead of a patch lead.
+The cost: the resampler's own error (about −75 dB at 10 kHz, better at lower
+frequencies, §3.8), core-1 time, and the Pico can't make clocks locked to the
+source, so there is no bit-perfect path.</p>
+<p><strong>Optical.</strong> A TOSLINK receiver (M7) on a 3-way lead (J18, W14), 3.3 V
+supply through L2 47 µH and C24 100 nF, output to GP10 through R38 33 Ω. It
+must be a 3.3 V part. Pulse-width distortion matters at 88.2/96 kHz, where the
+PIO receiver tolerates only about ±8 ns (±0.1 of a half bit cell); ±25 ns
+parts are fine up to 48 kHz.</p>
+<p><strong>ARC receiver.</strong> Single-mode ARC is coax S/PDIF on HDMI pin 14, about 0.5 V
+peak to peak. R35 75 Ω terminates it at J19, C23 100 nF couples it into the
+first gate of U5 (74HCU04, unbuffered), which R36 100 kΩ from output to input
+biases at its own switching threshold, so it works as a linear amplifier with
+a gain of several tens; the second gate squares the result, and R37 33 Ω takes
+it to GP13. Its unused inputs are grounded. With no ARC signal the first gate
+may oscillate or sit at mid-rail: the decoder finds no valid frames either way.</p>
+<p><strong>The PIO receiver</strong> (<code>i2s_programs.c</code>, one machine per input on PIO0, 14
+instructions shared). Biphase-mark code has a transition at every bit cell
+boundary and another in the middle for a 1, so a level change can fall only
+on a half-cell (unit interval, UI) boundary. The program samples the line
+every few cycles and pushes one bit per UI: after each edge it waits about
+1.5 UI for the next one; an edge within that time ends the UI, none means the
+level held for a UI. Its polling loop length (P, from the OSR) and clock
+divider are set per rate (32 / 44.1 / 48 / 88.2 / 96 kHz). The 44.1 setting
+also decodes 48 kHz and the 88.2 setting 96 kHz, which makes the hunt short.
+<code>test/pio_sim.py</code> runs the real program words at ±1000 ppm with random edge
+jitter (±0.15 UI up to 48 kHz, ±0.06 UI at 88.2/96) and pulse-width distortion
+(±0.3 UI, ±0.1 UI) and checks every bit. The machines' DMA rings hold 512
+words (128 frames) each.</p>
+<p><strong>HDMI electrical.</strong> The port carries no video; only these pins are used:</p>
+<table>
+<thead>
+<tr>
+<th>HDMI pin</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>13 CEC</td>
+<td>GP11, open drain (output 0, direction toggled), 100 Ω series. 27 kΩ pull-up to 3V3 through a BAT85, so the amplifier doesn't load the bus when it's off; the RP2350's pads are 3.3 V fail-safe unpowered.</td>
+</tr>
+<tr>
+<td>14 Utility / HEAC+</td>
+<td>ARC, single-mode: R35 75 Ω to ground, C23 100 nF into the ARC receiver U5, then GP13.</td>
+</tr>
+<tr>
+<td>15 / 16 DDC</td>
+<td>BSS138 level shifter to I2C1 (GP19/GP18), 2.2 kΩ pull-ups to the HDMI 5 V. 100 kHz.</td>
+</tr>
+<tr>
+<td>17</td>
+<td>DDC/CEC ground.</td>
+</tr>
+<tr>
+<td>18 +5V</td>
+<td>From +5V through a BAT85 and a 0.1 A PPTC. A TV only enables ARC, EDID and hot plug for a device that powers this pin.</td>
+</tr>
+<tr>
+<td>19 Hot plug</td>
+<td>R31 15 kΩ / R32 22 kΩ divider to GP16 (5 V → 3.0 V); R32 holds it low with no TV.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>TV detection.</strong> Hot plug is sampled every 20 ms and counts after 5 equal
+samples (100 ms). High means the TV is connected, and every rising edge restarts
+the EDID read, since the TV may have changed it. Some TVs hold hot plug low in
+standby, so while it is low the firmware also probes the EDID EEPROM's address
+(0x50) on DDC every 2 s with a one-byte write (about 0.2 ms): the TV counts as
+connected while either says so, and gone after hot plug is low and two probes
+go unanswered. The EEPROM is powered from pin 18, which the amplifier supplies,
+so the probe works with the TV in standby. If the cable doesn't pass DDC, a TV heard on CEC still gets the amplifier
+joined at the set address (or 1.0.0.0).</p>
+<p><strong>EDID.</strong> When the TV first answers the firmware waits 300 ms, then reads its EDID
+(base block and first extension) 8 bytes per main-loop pass, so USB audio is
+never starved, checks both checksums and finds the HDMI vendor block, whose
+bytes 4–5 are this port's physical address. If DDC fails it retries 5 times,
+then assumes 1.0.0.0. <code>hdmi pa 2.0.0.0</code> overrides it.</p>
+<h3 id="29-board-option-pico-2-without-wireless">2.9 Board option: Pico 2 without wireless</h3>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Pico 2 W (default)</th>
+<th>Pico 2 (<code>-DPICO_BOARD=pico2</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Control</td>
+<td>Front panel, IR, USB console, web page + HTTP API, BLE</td>
+<td>Front panel, IR, USB console</td>
+</tr>
+<tr>
+<td>Status LED</td>
+<td>On the CYW43 (solid = WiFi connected)</td>
+<td>GP25 (solid = audio clock running, fast blink = missing)</td>
+</tr>
+<tr>
+<td>Flash / RAM</td>
+<td>≈ 599 KB / 307 KB</td>
+<td>≈ 166 KB / 208 KB</td>
+</tr>
+</tbody>
+</table>
+<p>Both have the same pinout and footprint, so the main board does not change.
+<code>src/no_wireless.c</code> replaces <code>net.c</code> and <code>ble.c</code>: <code>net_present()</code> is false,
+the front panel hides the WiFi indicator and the Network screen, and the state
+JSON carries <code>"wireless": false</code>. The settings layout is the same on both boards.</p>
+<hr />
+<h2 id="3-firmware-architecture">3. Firmware architecture</h2>
+<pre><code>                ┌───────────────────────────── core 1 (RAM only) ─────────────────────────────┐
+ SysTick interrupt (mix, 4 per block)  :                                                     │
+ PIO0 SM0 ─DMA─► RX raw ring ─► unpack 4 lines ─► Line 1–n L/R┐                                  │
+ PIO0 SM1/2 ─DMA─► bit rings ─► decode ─► resample ┬► TV L/R ┼─► × gain ─► Σ FL, Σ FR           │
+ USB play ring (SPSC) ─────────────────────────┼► USB L/R ───┘        │ + decoded 5.1 × TV gain
+                                   IEC 61937 parser ─► AC-3 frame ─┐  │                         │
+                                                │  decoded 5.1 ring ◄┼─────┐ × master × fade     │
+                                                ▼                   │  ┌──┴──────────────┐      │
+                                 thread mode: A/52 decoder ─────────┘  USB rec  × trim, limit, delay ─► 3 TX rings ─DMA─► PIO1 SM0–2
+                                                                       (downmix)                 │
+                └─────────────────────────────────────────────────────────────────────────────┘
+                ┌──────────────────────────────── core 0 ─────────────────────────────────────┐
+                │ super-loop: tud_task (USB audio + CDC) · cyw43/lwIP/BTstack poll ·           │
+                │ IR · HDMI/CEC · digital input selection · console · settings save · panel   │
+                │          all control paths ─► control.c (one command language)              │
+                │                                   └─► mix model  → target gains ──────────►│ core 1
+                └─────────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<h3 id="31-core-1-audio-engine-audio_enginec">3.1 Core 1: audio engine (<code>audio_engine.c</code>)</h3>
+<ul>
+<li>Runs <strong>only from RAM</strong> (<code>__not_in_flash_func</code>, no library calls, no const
+  data in flash). Core 0 can therefore write flash at any time without stopping
+  audio. <code>tools/check_core1_ram.py</code> checks this after every build.</li>
+<li><strong>Capture</strong>: one PIO state machine takes all four ADC lines with <code>in pins, 4</code>
+  on each BCK rising edge. A 32-bit word holds 8 bit-times × 4 lines (one
+  nibble per bit-time, first in the top nibble), so a frame is 8 words.
+  <code>i2s_pack.h</code> gathers each line's bits back into samples with a few
+  mask-and-shift steps per byte.</li>
+<li><strong>Digital input</strong>: PIO0 SM1 (optical, GP10) and SM2 (ARC, GP13) push one
+  bit per half bit cell into their own rings, at the source's rate. Every
+  block the engine decodes the selected input's new words and resamples them
+  (§3.8).</li>
+<li><strong>Playback</strong>: three state machines (PIO1 SM0–2, one program) drive the DAC
+  lines with <code>out pins, 1</code> on each BCK falling edge, started in the same cycle
+  as the receivers. A frame is just two words, left then right: no transposition.</li>
+<li>Each machine uses one <em>endless</em> RP2350 DMA channel into a ring of 64 frames
+  (2 KiB receive, 512 B transmit) with address wrapping; the digital input
+  receivers' rings are 2 KiB each. Nothing ever stops them.</li>
+<li><strong>Scheduling</strong>: the mix runs in core 1's <strong>SysTick interrupt</strong>, four ticks
+  per 48 kHz block, so it pre-empts the Dolby Digital decoder, which runs in
+  thread mode (§3.5). Each tick processes every block the RX DMA has completed.</li>
+<li><strong>Block processing</strong>: 16 frames (333 µs). A block is written two blocks ahead
+  of the TX DMA read pointer. Latency from analogue in to analogue out is about
+  1 ms plus converter delay.</li>
+<li><strong>Signal flow per frame</strong> (float, ±1.0 full scale), for each stereo input
+  (TV, Line 1–n, USB):
+  1. <code>L, R = in × gain</code> (gain includes mute);
+  2. <code>FL += L</code>, <code>FR += R</code>.</li>
+</ul>
+<p>While the digital input carries Dolby Digital, its PCM path is muted and
+  the decoded channels, × its gain, are added: FL/FR to the front sums, C, LFE, SL,
+  SR on their own. Then the record downmix (<code>L = FL + 0.707 (C + SL)</code>,
+  <code>R = FR + 0.707 (C + SR)</code>, × master × fade, LFE dropped) goes to USB record,
+  and each output × master × its trim × fade goes through the output limit and
+  its delay line to its DAC.
+* <strong>USB mute</strong> (<code>usb_mute</code>, set by core 0 if the clocks were ever at neither 44.1 nor 48 kHz; they no longer are):
+  the playback ring is flushed every block and record gets zeros.
+* <strong>USB channel counts</strong> (0 or 2 each way) are read once per block. Both are 0
+  while USB is being reconfigured; the engine then flushes the playback ring
+  and stops writing record data.
+* <strong>Smoothing</strong>: every gain has a target written by core 0 and a current value on
+  core 1. Once per block, <code>current += (target − current) × 0.065</code> (time constant
+  about 5 ms), linearly interpolated within the block. Gains snap exactly onto
+  their target, so unity gain is bit-exact.
+* <strong>Meters</strong>: L/R peak per input (after gain; for Dolby Digital the peak of
+  the left-side and right-side channels) and per output (after the limit),
+  held until core 0 reads them.
+* <strong>Start-up</strong>: fade-in from silence over about 200 ms.
+* <strong>CPU budget</strong>: 3200 cycles per frame at 48 kHz (1600 at 96 kHz). The
+  unpacking and the six-input mix use a small part of it. <code>status</code> reports the
+  worst block (<code>cpu=</code>) relative to the running rate, and the worst AC-3 frame
+  (<code>ac3cpu=</code>, decode time including mix interrupts, against its 32 ms period).</p>
+<h3 id="32-inter-core-data">3.2 Inter-core data</h3>
+<ul>
+<li><strong>Parameters</strong>: a struct of float targets. Aligned 32-bit writes are atomic,
+  so no locking is needed.</li>
+<li><strong>USB audio</strong>: two single-producer/single-consumer rings of 32-bit samples
+  (1024 samples each), interleaved stereo.</li>
+<li><strong>Meters and statistics</strong>: written by core 1, read and cleared by core 0.</li>
+</ul>
+<h3 id="33-core-0-control-super-loop-mainc">3.3 Core 0: control super-loop (<code>main.c</code>)</h3>
+<p>Boot order (instant-on first):</p>
+<ol>
+<li>clk_sys 153.6 MHz; clock pins held low, backlight held off.</li>
+<li>Load settings from flash, or use defaults.</li>
+<li>Start the PIO2 clocks, then PIO/DMA, and launch core 1 → <strong>audio is running</strong>.</li>
+<li>CYW43 (WiFi + BLE), about 1 s; audio is already playing.</li>
+<li>USB stack, with descriptors built from the saved USB configuration.</li>
+<li>IR decoder, HDMI (CEC, TV detection, EDID), the digital input manager and consoles.</li>
+<li>Front panel: display reset, first frame, DISPON, then the backlight fades up.</li>
+</ol>
+<p>The network stack runs in <strong>poll mode</strong>, so all control code runs in one thread
+on core 0 and needs no locks.</p>
+<h3 id="34-hdmi-cec-cec_busc-cecc-hdmic">3.4 HDMI CEC (<code>cec_bus.c</code>, <code>cec.c</code>, <code>hdmi.c</code>)</h3>
+<p>Three layers, the first two portable C and host-tested:</p>
+<ul>
+<li><strong>Bit layer</strong> (<code>cec_bus.c</code>). Event-driven: the GPIO interrupt passes every
+  edge with its time, and one hardware alarm runs the transmitter and releases
+  ACKs. It receives frames (start bit 3.7/4.5 ms, bits 2.4 ms, 0 = 1.5 ms low,
+  1 = 0.6 ms low, with tolerance for interrupt latency), acknowledges each block
+  of a frame addressed to it by holding the ACK bit low to 1.5 ms, and
+  transmits with the CEC signal-free times (3/5/7 bit periods), arbitration on
+  the initiator bits, ACK checking and up to 5 attempts. It never ACKs its own
+  frames, so polling its own address works.</li>
+<li><strong>Protocol</strong> (<code>cec.c</code>): the Audio System role.</li>
+<li>Claims logical address 5 by polling it once the physical address is known,
+    then broadcasts <code>&lt;Report Physical Address&gt;</code>. If another audio system has 5,
+    it stays silent.</li>
+<li><strong>System Audio Mode</strong>: on <code>&lt;System Audio Mode Request&gt;</code> it broadcasts
+    <code>&lt;Set System Audio Mode&gt;</code> on; the TV mutes its speakers and forwards its
+    remote's volume and mute keys (<code>&lt;User Control Pressed&gt;</code>). Each key steps
+    the master level 1 dB or toggles mute, and is answered with
+    <code>&lt;Report Audio Status&gt;</code> so the TV shows the level. Local changes (knob, web,
+    IR) are reported too, at most every 150 ms. CEC volume 0–100 maps linearly
+    from −60 dB to 0 dB.</li>
+<li><strong>Always on</strong>: <code>&lt;Standby&gt;</code> from the TV ends system audio and ARC on the
+    amplifier's side, nothing more. The TV remote's power keys are ignored, and
+    <code>&lt;Give Device Power Status&gt;</code> always answers "on".</li>
+<li><strong>ARC</strong>: sends <code>&lt;Initiate ARC&gt;</code> after claiming (3 tries, 3 s apart), answers the TV's <code>&lt;Request ARC Initiation/Termination&gt;</code>, and stops
+    asking if the TV refuses.</li>
+<li><code>&lt;Request Short Audio Descriptor&gt;</code> gets a descriptor for each supported
+    format asked for, in order: 2-channel LPCM (32/44.1/48 kHz, 16/20/24-bit)
+    and AC-3 (up to 6 channels, 32/44.1/48 kHz, up to 640 kbit/s). DTS and the
+    rest are refused, so the TV converts them to one of those.</li>
+<li>Mandatory answers: physical address, CEC version (1.4), OSD name
+    ("riban AV Amp"), power status, audio status; <code>&lt;Feature Abort&gt;</code> for anything
+    else addressed to it (never for broadcasts).</li>
+<li><strong>Glue</strong> (<code>hdmi.c</code>): GPIO and alarm interrupts, the transmit queue between
+  the protocol and the bus, TV detection over DDC and EDID reading. The CEC callbacks act through the command language
+  (<code>master up</code>, <code>master mute</code>, ...), like every other interface.</li>
+</ul>
+<h3 id="35-dolby-digital-iec61937h-ac3c">3.5 Dolby Digital (<code>iec61937.h</code>, <code>ac3.c</code>)</h3>
+<ul>
+<li><strong>Finding it.</strong> A Dolby Digital stream on S/PDIF or ARC is IEC 61937: 16-bit words in
+  the top of each subframe, bursts starting Pa = 0xF872, Pb = 0x4E1F, then Pc
+  (data type; AC-3 = 1) and Pd (payload length in bits), one burst every 1536
+  frames. The mix interrupt runs a small state machine on every decoded frame.
+  From the first Pa/Pb (which share a frame) until 4096 frames after the last
+  one, the digital input's PCM path is muted, so the bitstream is never heard,
+  even for a frame.</li>
+<li><strong>Hand-over.</strong> A 27 KB queue of whole syncframes (up to 16, each stored
+  contiguously, wrapping to the start when one wouldn't fit at the end). The
+  parser publishes a frame by filling in its slot and advancing the write
+  count; the decoder releases it when done. If there is no room the frame is
+  dropped (counted). When a stream starts (or restarts after an underrun),
+  only the newest queued frame is kept, so old frames never add to the delay.</li>
+<li><strong>Decoder.</strong> A full A/52 (ETSI TS 102 366, bsid ≤ 8) decoder in portable C:
+  CRC1/CRC2, all channel modes (1+1, 1/0 … 3/2) with or without LFE, coupling
+  and phase flags, rematrixing, exponent strategies, the parametric bit
+  allocation with delta bit allocation, grouped and asymmetric mantissas,
+  dither, dynamic range control (<code>ac3 drc on|off</code>, on by default as A/52
+  decoders do; dialogue normalisation is left to the level controls), and the
+  512/256-point IMDCT (block switching) with the KBD window, via 128/64-point
+  complex FFTs. Mono goes to the centre, a single surround (2/1, 3/1) to both
+  surrounds at −3 dB. 1+1 (dual mono) plays channel 1 left and channel 2
+  right.</li>
+<li><strong>Running it.</strong> Core 1 thread mode decodes a whole syncframe (6 blocks of
+  256 samples) into a 2048-frame ring of 6 floats whenever one is waiting and
+  there is room for 1536 frames; otherwise it sleeps (<code>wfi</code>). The mix
+  interrupt plays from the ring: it waits until one decoded frame is there,
+  plays 256 frames of silence as a cushion for decode-time jitter, then plays
+  continuously, through a copy of the PCM path's resampler (same ratio,
+  following the source's clock), so 44.1 and 32 kHz streams come out at 48 kHz
+  too. If the ring runs dry while bursts still arrive, that counts as
+  an underrun and it starts over; when the bursts stop, it simply ends. A
+  frame with a CRC or syntax error plays as silence and resets the IMDCT
+  overlap (counted in <code>ac3</code>). Latency: about 15 ms from the start of a burst
+  at 448 kbit/s.</li>
+<li><strong>Lip-sync.</strong> See §3.7: the decoded output starts later by the delay, and
+  the compressed frames wait in the queue meanwhile.</li>
+<li><strong>RAM only.</strong> Like the mix engine, the decoder and all its tables are in RAM
+  (<code>AC3_RAM</code>, <code>AC3_RAM_DATA</code>); <code>ac3_tables_init()</code> builds the rest on core 0
+  before core 1 starts.</li>
+</ul>
+<h3 id="36-usb-at-441-khz-usb_audioc-resamplec">3.6 USB at 44.1 kHz (<code>usb_audio.c</code>, <code>resample.c</code>)</h3>
+<p>The UAC2 clock source offers 44.1 and 48 kHz and accepts either. The engine
+always runs at 48 kHz. At 44.1 kHz a fixed-ratio polyphase
+resampler (147:160, from one Kaiser-windowed prototype at 7.056 MHz: passband
+19 kHz, stopband from 24.1 kHz, about 74 dB) runs on core 0 in both directions:
+playback packets are resampled before the playback ring, record frames before
+packing. The feedback endpoint reports the computer's rate (44.1 or 48
+samples/ms nominal), regulated from the playback ring's fill, so the computer
+stays locked to the amplifier's clock and the ratio is exact. Measured on the host:
+78–93 dB from 100 Hz to 18.5 kHz, gain flat within 0.001 dB. The prototype
+filter is a generated constant table in flash (<code>tools/make_resample_table.py</code>
+→ <code>src/resample_table.inc</code>; core 0 only), which freed 25 KB of RAM for the
+delays.</p>
+<h3 id="37-delays-audio_enginec">3.7 Delays (<code>audio_engine.c</code>)</h3>
+<ul>
+<li><strong>Per-output delay</strong> (speaker distance): a 1024-frame float delay line per
+  output after the limit (21 ms at 48 kHz). Core 0 converts milliseconds to
+  frames. About 1 ms per 34 cm: delay the nearer speakers.</li>
+<li><strong>Lip-sync</strong> (Dolby Digital from the digital input only, 0–250 ms): the
+  picture from a TV or player is usually later than its sound. PCM from the
+  digital input (beyond the resampler's fixed 0.5 ms), the line inputs and USB
+  are never delayed.</li>
+<li>The stream is delayed while still compressed: the decoded output starts
+    (after the first frame) with <code>256 + delay</code> frames of silence instead of
+    256, and the arriving syncframes wait in the compressed queue (36 KB). The
+    worst case, 640 kbit/s at 32 kHz (3840-byte frames) at 250 ms, peaks at
+    25 KB in the test, with no drops. The delay is exact (within a 16-frame
+    block): tested at 250 ms.</li>
+<li>PCM plays only once every Dolby Digital buffer has emptied, so the
+    delayed end of a stream is never cut off or mixed with PCM.</li>
+<li><strong>Changing it</strong> while Dolby Digital plays drops the queued and decoded
+    audio and starts again at the new delay: a gap of about the delay plus
+    50 ms.</li>
+</ul>
+<h3 id="38-digital-input-decoding-and-resampling-spdif_rxh-asrch-spdifc">3.8 Digital input: decoding and resampling (<code>spdif_rx.h</code>, <code>asrc.h</code>, <code>spdif.c</code>)</h3>
+<ul>
+<li><strong>Decoding</strong> (<code>spdif_rx.h</code>, core 1, every block). The receiver's words are
+  a stream of half-cells. While searching, the parser looks for a preamble
+  (B, M or W: the only patterns that break the biphase rule) at every bit
+  position; once aligned it takes 64 half-cells per subframe, turns pairs into
+  bits (a transition in mid-cell is a 1), and checks parity. Frames are
+  delivered only after 8 good subframes in a row, so noise never plays; after
+  that a parity error holds the previous sample (counted) and a missing
+  preamble searches again (counted). Validity, user and channel-status bits
+  are ignored.</li>
+<li><strong>Rate.</strong> For 50 ms after it starts decoding, the engine counts frames
+  against its own blocks, snaps the result to the nearest standard rate
+  (within 0.5 %) and starts the resampler with that ratio. 88.2 and 96 kHz
+  first go through a 63-tap halfband decimator (to 44.1 / 48 kHz).</li>
+<li><strong>Resampler</strong> (<code>asrc.h</code>). A 32-tap polyphase filter (Kaiser windowed sinc,
+  64 phases with linear interpolation between them; half the table is
+  stored, since it is symmetric), stepping through the source frames at a
+  32.32 fixed-point position. The step comes from a PI loop that holds the
+  buffer 40 frames deep: fast for the first 1.5 s (about 1 Hz) to absorb the
+  source's crystal error, then slow (about 0.1 Hz) so the ratio barely moves.
+  Measured on the host (<code>test/test_asrc.c</code>), sources ±50–400 ppm off at every
+  rate: the ratio settles within 0.2 ppm, the buffer within ±1.6 frames,
+  and a tone's residual is −89…−100 dB at 1 kHz and −71…−80 dB at 10–15 kHz,
+  gain flat within 0.002 dB. At 48 kHz with a perfect source it is
+  bit-exact. Latency about 0.5 ms.</li>
+<li><strong>If it breaks</strong> (the buffer runs dry or over, or the correction passes
+  0.5 %), the engine measures the rate again; that takes 50 ms and is
+  counted (<code>restarts</code> in <code>spdif</code>).</li>
+<li><strong>Choosing the input</strong> (<code>spdif.c</code>, core 0, every 20 ms). For each input it
+  decodes a snapshot of the newest 40 frames with its own parser. An input
+  with no signal for 40 ms tries the next receiver setting (44.1, 88.2,
+  32 kHz in turn; between them they decode every rate); one with a signal is
+  tuned to the setting for its measured rate. Three good checks make it
+  present, five bad ones absent. ARC plays if present, else optical; core 1
+  starts over whenever the choice or the playing receiver's setting changes.</li>
+</ul>
+<h2 id="4-mix-model">4. Mix model</h2>
+<table>
+<thead>
+<tr>
+<th>Object</th>
+<th>Count</th>
+<th>Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Input</td>
+<td>TV, the digital input (input 1) + <code>AMP_ADCS</code> line inputs + USB (last)</td>
+<td>name, gain (−80…+24 dB), mute, present</td>
+</tr>
+<tr>
+<td>Output</td>
+<td>1 (5.1)</td>
+<td>master level (−80…+12 dB), mute, limit (−40…0 dBFS or off), all six channels</td>
+</tr>
+<tr>
+<td>Output trim</td>
+<td>6: FL, FR, C, LFE, SL, SR</td>
+<td>−20…+10 dB each (speaker levels)</td>
+</tr>
+<tr>
+<td>Output delay</td>
+<td>6</td>
+<td>0…20 ms each, 0.1 ms steps (speaker distance)</td>
+</tr>
+<tr>
+<td>Lip-sync</td>
+<td>1 (Dolby Digital from the digital input)</td>
+<td>0…250 ms, 10 ms steps</td>
+</tr>
+<tr>
+<td>Dolby Digital</td>
+<td>—</td>
+<td>dynamic range control on/off</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Defaults</strong>: inputs "TV" (the digital input), "Line 1"–"Line n" and "USB" at 0 dB; master
+  −10 dB; limit −3 dBFS; trims 0 dB; delays 0; Dolby DRC on; CEC and ARC on.</li>
+<li>The IR volume keys, the TV remote's volume keys and the home screen's knob
+  control the master level.</li>
+</ul>
+<hr />
+<h2 id="5-control-interfaces">5. Control interfaces</h2>
+<p>All interfaces use <strong>one text command language</strong> (<code>control.c</code>), so every feature
+can be reached from every interface.</p>
+<pre><code>help | status | state | meters
+in &lt;n|tv|usb&gt; gain &lt;dB&gt;|up|down|off   1 = TV (ARC/optical; also &quot;spdif&quot;), 2.. the lines, USB last
+in &lt;n|tv|usb&gt; mute on|off|toggle
+in &lt;n|tv|usb&gt; name [&lt;text&gt;]           up to 15 characters; no text = the factory name
+master &lt;dB&gt;|up|down|mute|unmute|toggle
+out gain &lt;dB&gt;|up|down|off             same as master
+out mute on|off|toggle
+out limit &lt;-40..0&gt;|off                output ceiling in dBFS (speaker protection), all outputs
+out trim &lt;fl|fr|c|lfe|sl|sr|all&gt; &lt;-20..10&gt;|up|down   per-output speaker trim
+delay                                 show the delays
+delay lipsync &lt;0..250&gt;|up|down        Dolby Digital lip-sync delay, ms (10 ms steps)
+delay &lt;fl|fr|c|lfe|sl|sr|all&gt; &lt;0..20&gt;|up|down   per-output delay, ms (0.1 ms steps)
+ac3 [drc on|off]                      Dolby Digital status (format, mode, errors, CPU), DRC
+select &lt;n|spdif|usb&gt;|next|prev|master   what the IR CH+/CH− keys adjust
+usbcfg [&lt;rec 0|2&gt; &lt;play 0|2&gt; [16|24]] USB audio (re-enumerates)
+hw                                    clock status, number of ADC boards
+display [brightness &lt;5-100&gt;] [dim &lt;min&gt;|off] [blank &lt;min&gt;|off] [silent &lt;min&gt;|off] [meters on|off]
+                                      dim/blank after no touch; silent: no touch and no audio
+wifi &lt;ssid&gt; [password] | wifi on|off|status
+ir list | ir learn &lt;action&gt; | ir clear | ir defaults
+spdif                                 digital inputs: state, input (ARC/optical/none), signal on each, rate, ppm, format (pcm/ac3/other), errors, restarts
+hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]   CEC, ARC, physical address
+save | defaults | reboot
+</code></pre>
+<p>Every command returns <code>ok</code>, <code>err &lt;reason&gt;</code> or a value/JSON line. Input 1 can be
+written <code>1</code> or <code>spdif</code>, the last input its number or <code>usb</code>.</p>
+<h3 id="51-usb">5.1 USB</h3>
+<ul>
+<li><strong>UAC2 Full Speed, asynchronous.</strong> The device's audio clock is the master and
+  the computer follows. The playback endpoint has an explicit feedback endpoint;
+  its value comes from the fill level of the computer → amplifier ring (target 2 ms).
+  The computer chooses 44.1 or 48 kHz; when that differs from the clocks the
+  147:160 resampler bridges them (§3.6). The clocks are always at 48 kHz, so USB
+  never pauses. <code>status</code> shows the USB rate and whether it is resampled.</li>
+<li><strong>Format</strong>: stereo playback (the "USB" input) and stereo record (the mix
+  folded to stereo, post-master and pre-trim and limit), each switchable off but not both, at 24 or 16-bit.
+  That is 6 layouts, all checked by <code>test/test_usb_desc.c</code>; even 24-bit both ways
+  (2 × 294 bytes/ms) is well inside Full Speed. <code>usbcfg 2 2 24</code> is the default;
+  <code>usbcfg 0 2 24</code> is playback only. The device drops off the bus for 0.5 s,
+  rebuilds its descriptors and reconnects. The layout is encoded in <code>bcdDevice</code>
+  (and 16-bit uses PID + 0x100), so a computer never applies a stale cached
+  layout.</li>
+<li><strong>Feedback format</strong>: macOS at Full Speed needs 10.14, while Windows and Linux
+  accept 16.16; the host OS is guessed from its descriptor requests.</li>
+<li><strong>CDC serial console</strong>: same command language, line based.</li>
+</ul>
+<h3 id="52-wifi">5.2 WiFi</h3>
+<ul>
+<li>Station mode. Credentials come from settings, or from CMake (<code>-DWIFI_SSID=… -DWIFI_PASSWORD=…</code>) on first boot, or <code>wifi &lt;ssid&gt; &lt;password&gt;</code> over USB or BLE.</li>
+<li><strong>HTTP server on port 80</strong> (lwIP raw API):</li>
+<li><code>GET /</code> → embedded web UI: master fader, limit and front meters, a trim
+    fader and meter per output (and the Dolby DRC switch), then a row per input with fader, stereo meters and mute (TV shows which digital input plays, its rate and Dolby Digital mode; USB
+    shows when it is resampled); a Settings tab for WiFi, the digital inputs
+    and TV, IR learning, ADC rescan, USB format, backlight brightness and
+    dimming.</li>
+<li><code>GET /api/state</code>, <code>GET /api/meters</code> → JSON (input meters as <code>[L, R]</code> dBFS
+    pairs, <code>out</code> as six values FL, FR, C, LFE, SL, SR; state has <code>ac3</code>).</li>
+<li><code>GET /api/cmd?c=&lt;url-encoded command&gt;</code> → <code>{"ok":true,"reply":"..."}</code>.</li>
+<li><strong>mDNS</strong>: <code>http://riban-av-amp.local/</code>.</li>
+</ul>
+<h3 id="53-bluetooth-le">5.3 Bluetooth LE</h3>
+<ul>
+<li>Advertises as <strong>"riban AV Amp"</strong>. Custom GATT service
+  <code>9f3c0001-5e4b-4b8a-9d6e-6c3a2f1b0a01</code>: <code>…0002</code> command (write), <code>…0003</code>
+  reply (notify + read).</li>
+</ul>
+<h3 id="54-infrared">5.4 Infrared</h3>
+<ul>
+<li>NEC protocol (including repeat frames) on GP20, from a TSOP38238.</li>
+<li>The default key map suits the common 21-key "Car MP3" NEC remote:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VOL+ / VOL−</td>
+<td>Master up/down 1 dB (repeats while held)</td>
+</tr>
+<tr>
+<td>▶❚❚</td>
+<td>Master mute toggle</td>
+</tr>
+<tr>
+<td>⏮ / ⏭</td>
+<td>Select previous/next input (fitted ones only, and master)</td>
+</tr>
+<tr>
+<td>CH+ / CH−</td>
+<td>Selected input (or master) up/down 1 dB</td>
+</tr>
+<tr>
+<td>CH</td>
+<td>Selected input (or master) mute toggle</td>
+</tr>
+<tr>
+<td>1, 2–5, 6</td>
+<td>Select input 1 (TV), the lines, USB (in input order)</td>
+</tr>
+<tr>
+<td>EQ</td>
+<td>Select master</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Keys can be learned from any NEC remote: <code>ir learn &lt;action&gt;</code>, then press the key.</li>
+</ul>
+<hr />
+<h2 id="6-persistence">6. Persistence</h2>
+<ul>
+<li>The settings blob (mix state, names, WiFi credentials, IR map, USB format,
+  backlight brightness, dim and blanking times, meters on/off, CEC options and physical address
+  override, output trims and delays, lip-sync, Dolby DRC) has a magic number, a
+  version (now 12: blanking, meters, 15-character names) and
+  a CRC32, in one 4 KiB flash sector below BTstack's bond store.</li>
+<li>Saving happens <strong>3 s after the last change</strong>, or immediately with <code>save</code>.
+  While USB audio streams, saving waits (up to 5 minutes) because the flash
+  erase stalls core 0 for about 50 ms. Core 1 audio is never affected.</li>
+<li>The blob's length depends on <code>AMP_ADCS</code>, so a build with a different ADC
+  count also starts from defaults.</li>
+<li>A bad CRC or a different version loads factory defaults: settings from the
+  earlier 16-channel firmware are not carried over.</li>
+</ul>
+<hr />
+<h2 id="7-source-layout">7. Source layout</h2>
+<pre><code>CMakeLists.txt            build (Pico 2 W or Pico 2, SDK 2.2)
+docs/DESIGN.md            this document
+src/board_config.h        pins, line counts, USB limits, constants
+src/main.c                boot sequence, core-0 super-loop
+src/i2s.c/.h              PIO clock generator, PIO state machines and DMA rings, receiver rate settings
+src/i2s_programs.c/.h     PIO programs (assembled at run time)
+src/i2s_pack.h            4-line receive unpacking (raw words &lt;-&gt; samples)
+src/hw.c/.h               input presence (ADC count is a build setting)
+src/audio_engine.c/.h     core-1 mix (SysTick interrupt) and AC-3 thread (RAM-resident)
+src/iec61937.h            IEC 61937 burst parser (Dolby Digital on the digital input)
+src/ac3.c/.h, ac3_tables.inc  A/52 (Dolby Digital) decoder (portable, host-tested)
+src/resample.c/.h, resample_table.inc  44.1 &lt;-&gt; 48 kHz resampler for USB (portable, host-tested)
+src/mixer.c/.h            mix model (levels, trims, delays), dB maths, defaults
+src/spsc.h                inter-core ring buffers
+src/usb_audio.c/.h        UAC2 callbacks, feedback, USB &lt;-&gt; engine bridging, usbcfg
+src/usb_descriptors.c/.h  run-time built device/config/BOS/string descriptors
+src/control.c/.h          command language + JSON
+src/console.c/.h          USB CDC line console
+src/panel.c/.h            ST7789 driver (SPI + DMA), backlight PWM, encoder IRQ, key ladder
+src/panel_input.h         encoder and key decoding (host-tested)
+src/ui/ui.c/.h            front-panel menu (portable C)
+src/ui/gfx.c/.h, fonts.c  RGB565 framebuffer, text, Noto Sans bitmap fonts
+src/settings.c/.h         flash persistence
+src/ir_nec.c/.h           IR decoder + key map
+src/cec_bus.c/.h          HDMI CEC bit layer (portable, host-tested)
+src/cec.c/.h              CEC Audio System protocol, EDID parsing (portable, host-tested)
+src/hdmi.c/.h             CEC line, TV detection and EDID over DDC
+src/spdif.c/.h            digital input manager: signal checks, receiver rate hunt, ARC/optical choice
+src/spdif_rx.h            S/PDIF frame decoder (half-cells -&gt; samples), core 1
+src/asrc.c/.h             adaptive resampler: polyphase table, halfband decimator, PI loop
+src/net.c/.h, ble.c/.h    WiFi, HTTP server, mDNS; BLE GATT service
+src/no_wireless.c         stand-ins for net.c and ble.c on a plain Pico 2
+web/index.html            web UI (embedded at build time)
+tools/check_core1_ram.py  post-build check: core-1 code never touches flash
+tools/make_emulator.py    builds docs/emulator/index.html (WebAssembly)
+tools/make_hardware_doc.py builds docs/hardware/ (drawings, BOM)
+tools/make_resample_table.py generates src/resample_table.inc
+emu/                      emulator host: libc subset, SDK stand-ins, page template
+test/                     host tests: engine (+ Dolby Digital over IEC 61937), AC-3 decoder (and
+                          against ffmpeg: ac3_ref.py), resampler, CEC, USB descriptors, panel input,
+                          PIO simulator
+</code></pre>
+<hr />
+<h2 id="8-assumptions-made">8. Assumptions made</h2>
+<ol>
+<li><strong>Stereo inputs, 5.1 output</strong>: TV, the digital input (input 1), the line inputs and USB
+   playback (last) mix into the front pair only (confirmed). There is <strong>no upmix</strong>
+   (stereo isn't spread to centre or surrounds) and <strong>no bass management</strong>
+   (nothing is redirected to LFE): centre, LFE and surrounds carry only Dolby
+   Digital. No buses, routing, pan, balance or effects.</li>
+<li><strong>USB record</strong> carries the mix folded to stereo (FL + 0.707 (C + SL), FR +
+   0.707 (C + SR), LFE dropped) after the master level and mute, before the
+   trims and the output limit.</li>
+<li><strong>Converters</strong>: PCM1808 ADCs, three PCM5102A DACs (front; centre left slot,
+   LFE right slot; surround), 24-bit I²S at 64 fs. One XSMT delay mutes all
+   three. One TPA3116D2 per DAC.</li>
+<li><strong>Clock master</strong>: always the Pico (clk_sys 153.6 MHz, 48 kHz). The digital
+   input is resampled (§3.8): no bit-perfect path, about −75 dB at 10 kHz.</li>
+<li><strong>Digital input</strong>: HDMI ARC and optical S/PDIF, decoded by the Pico;
+   ARC plays when it has a signal, else optical (no setting). No coax input.
+   2-channel PCM at 32–96 kHz, or Dolby Digital (AC-3, 32–48 kHz, up to
+   640 kbit/s). Not DTS, E-AC-3 or multichannel PCM (not needed); the TV is
+   told so over CEC.</li>
+<li><strong>USB at 44.1 or 48 kHz</strong>, the computer's choice; resampled at 44.1 kHz.
+   It never pauses.</li>
+<li><strong>ARC</strong> comes in on HDMI pin 14 through the line receiver U5 to GP13.</li>
+<li><strong>Always on</strong>: no standby. The TV's standby doesn't affect the amplifier; the
+   amplifier never turns the TV on or off. The amplifier modules are still
+   muted at power-up and as the supply falls (AMP_MUTE).</li>
+<li><strong>TV remote volume</strong> controls the master level, 1 dB per key.</li>
+<li><strong>Pins</strong>: DAC data GP8 (front), GP17 (centre/LFE), GP12 (surround);
+    optical in GP10, CEC GP11, ARC in GP13, BCK/LRCK out GP14/GP15 (read back
+    by the I²S machines), HDMI hot plug GP16, DDC GP18/GP19; GP2 and GP3 are
+    free. Hot plug moved from GP12 (now DAC 3) to GP16 when the DIR9001 went;
+    the DDC probe stays as a fallback while it is low. DACs 2 and 3 share one buffered BCK and one LRCK
+    (U3's two spare channels and RN4's two spare resistors), split after the
+    resistor.</li>
+<li><strong>Settings</strong> reset to defaults on first boot of this firmware (version 11).</li>
+<li><strong>Network</strong>: WiFi station only, no authentication on the web UI/API, no
+    HTTPS; BLE without pairing. <strong>IR</strong>: NEC only. <strong>Speakers</strong>: three TPA3116D2
+    modules at 20 dB gain, 8 Ω (4 Ω also works).</li>
+<li><strong>HDMI</strong>: single-mode ARC (all ARC TVs), not eARC; the amplifier reports
+    2-channel PCM and AC-3 5.1.</li>
+<li><strong>Dolby Digital</strong>: DRC on by default (<code>ac3 drc off</code> for full range);
+    dialogue normalisation not applied; the TV input gain sets its level.
+    Decoded audio is about 15 ms behind the bitstream, plus the lip-sync delay.</li>
+<li><strong>Trims</strong>: −20…+10 dB per output, 0.5 dB steps; the limit applies after
+    them, to every output.</li>
+<li><strong>Amplifier CS pin</strong> is the TPA3116D2's MUTE (confirmed from the
+    datasheet: high = outputs Hi-Z, low = play). AMP_MUTE swings 0–5 V. A
+    module's own MUTE jumper, if any, is set to external control.</li>
+<li><strong>Power supply</strong>: 24 V 9.2 A (Mean Well GST220A24, 4-pin KPPX; accepted). Three
+    amplifiers at full continuous power on all six channels need about 8.6 A;
+    music and film need a fraction of that.</li>
+<li><strong>Delays</strong>: per-output delay after the limit, 0–20 ms (1024-frame lines;
+    the clocks are always 48 kHz); lip-sync on Dolby Digital from the digital input only
+    (confirmed), 0–250 ms. Changing lip-sync during Dolby Digital gives a
+    short gap.</li>
+<li><strong>ADC count</strong> is fixed at build time (<code>AMP_ADCS</code>, default 4); boards fill
+    lines from ADC 1 up.</li>
+<li><strong>Display</strong>: "audio" for blank-when-silent means any input or output meter
+    above −60 dBFS. Defaults: dim 5 min, blank when idle OFF, blank when silent
+    10 min, meters on. "TV" replaces "S/P" as the digital input's label, and
+    the input's factory name is now "TV". The status bar shows "ARC" or "OPT"
+    while that digital input plays ("TV" there already means the HDMI TV).</li>
+</ol>
+<hr />
+<h2 id="9-verification-plan">9. Verification plan</h2>
+<p>Done already (no hardware needed):</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Firmware build</td>
+<td>Both boards compile with no warnings in project code (Pico 2 W: 670 KB flash, 461 KB static RAM including the 150 KB framebuffer, the 48 KB decoded Dolby Digital ring, the 36 KB compressed queue and 24 KB of output delay lines; about 20 KB left for the heap, which BTstack and lwIP don't use). An <code>AMP_ADCS=2</code> build also passes; 5 is rejected by CMake.</td>
+</tr>
+<tr>
+<td>Core 1 RAM-only</td>
+<td><code>tools/check_core1_ram.py</code>, from <code>core1_main</code> and <code>engine_tick</code>: no calls or const data in flash (decoder included).</td>
+</tr>
+<tr>
+<td>AC-3 decoder (<code>test/test_ac3.c</code>)</td>
+<td>Band and frame-size tables; IMDCT cores against the transform's definition (≤ 2.2e-6); perfect reconstruction with random block switching against the spec's forward transform (≤ 2e-7).</td>
+</tr>
+<tr>
+<td>AC-3 against ffmpeg (<code>test/ac3_ref.py</code>)</td>
+<td>14 streams from ffmpeg's encoder (5.1 at 48/44.1/32 kHz, 192–640 kbit/s, coupling, 5.0, quad, 3.0, 2.1, stereo with coupling and rematrixing, mono): no errors; with dither off the difference from ffmpeg's decode equals the dither power (within 1.5 dB); LFE matches to 95–123 dB; unused outputs silent.</td>
+</tr>
+<tr>
+<td>Dolby Digital end to end</td>
+<td>ffmpeg's IEC 61937 output of a 5.1 stream (a tone per channel) biphase-mark encoded into the optical receiver's ring: nothing of the bitstream reaches any output; each output carries its own tone at the right level with ≥ 89 dB separation; the record downmix is right; a corrupted syncframe is counted and plays as silence without a dropout; the stream's end returns to PCM without counting an underrun; a stalled decoder drops frames, counts one underrun and restarts. Lip-sync: 250 ms delays the first decoded sound by exactly that (within a block) with no drops, also with 640 kbit/s at 32 kHz (queue peak 25 of 36 KB); changing it while playing restarts cleanly at the new delay.</td>
+</tr>
+<tr>
+<td>USB resampler (<code>test/test_resample.c</code>)</td>
+<td>44.1 → 48 and 48 → 44.1 with tones to 18.5 kHz in uneven packets: 78–93 dB, gain within 0.001 dB, exact length.</td>
+</tr>
+<tr>
+<td>Receive unpacking</td>
+<td>2000 random frames: pack and unpack match a bit-by-bit reference of the 4-line word layout.</td>
+</tr>
+<tr>
+<td>USB descriptors</td>
+<td>All 6 layouts: descriptor chain walks cleanly; lengths, interface numbering, endpoint sizes and the TinyUSB audio-function length consistent.</td>
+</tr>
+<tr>
+<td>CEC (<code>test/test_cec.c</code>)</td>
+<td>Bit layer on a simulated open-drain wire with per-node interrupt latency: directed frames ACKed, unanswered frames retried then NACKed, broadcasts, polls (own address not self-ACKed), 16-byte frames, simultaneous starts resolved by arbitration. Protocol: address claim, every message above, volume and mute keys, rate-limited reports, TV standby (amplifier stays on, power status "on", power keys ignored), ARC start/stop/refusal/retries, address taken, unplug. Full stack over the wire (claim, ARC, system audio, a volume key). EDID parsing with checksums.</td>
+</tr>
+<tr>
+<td>Engine (<code>test/test_engine.c</code>)</td>
+<td>Unity L/R bit-exact through the raw rings; per-side summing; master gain; mute; clipping; output limit (and USB record unlimited); smooth gain and master-mute changes; USB playback as the last input and the mix on USB record; underruns and overruns; L/R meters; USB off and reconfigure; the digital input as input 1, biphase-mark encoded into its receiver ring: bit-exact through the resampler at 48 kHz, gain, off, no input selected, switching input; 44.1 kHz at +120 ppm measured as 44100, correction +120 ppm, a 1 kHz tone at its level with 78 dB SNR over 100 ms; the signal stopping and returning; USB mute (playback flushed, record zeros, the digital input still playing); stereo only on the front pair, per-output trims; per-output delay exact per channel; the digital input's PCM latency fixed (24 frames) whatever the lip-sync setting.</td>
+</tr>
+<tr>
+<td>S/PDIF decoder (<code>test/test_spdif.c</code>)</td>
+<td>Frames encoded bit by bit (both polarities, random start, junk before the stream): every sample exact; nothing delivered from noise; a parity error holds the previous sample and is counted; recovery after corrupted words and a stuck line.</td>
+</tr>
+<tr>
+<td>Resampler (<code>test/test_asrc.c</code>)</td>
+<td>Tables: every phase sums to 1, mirrored half matches. Sources at 32, 44.1, 48, 88.2 (halfband) and 96 kHz, −400…+150 ppm, arriving in uneven chunks: ratio within 0.2 ppm, buffer within ±1.6 frames, tones at 1, 10 and 15 kHz: residual ≤ −85 / −70 dB, gain within 0.05 dB.</td>
+</tr>
+<tr>
+<td>Panel input</td>
+<td>Encoder decoding with contact bounce; key ladder with 5 % resistors.</td>
+</tr>
+<tr>
+<td>Menu and web page</td>
+<td>Rendered from the real UI and command code (WebAssembly) and inspected screen by screen.</td>
+</tr>
+<tr>
+<td>PIO (<code>test/pio_sim.py</code>)</td>
+<td>The firmware's real instruction words, cycle-accurate at 153.6 MHz: clock generator timing; 4-line receive and 1-line transmit bit-exact against it, starting mid-frame and recovering after a lost BCK edge. Margins: RX samples 156 ns from any data transition; TX set-up 137 ns, hold 189 ns. The S/PDIF receiver at every rate (settings read from <code>i2s.c</code>), ±1000 ppm, with edge jitter or pulse-width distortion, bit-exact; the 44.1 and 88.2 settings decode 48 and 96 kHz.</td>
+</tr>
+</tbody>
+</table>
+<p>Still to do on hardware:</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bench 1</td>
+<td>ADC 1 + DAC only (build with <code>-DAMP_ADCS=1</code>): sine in → out; <code>hw</code> shows <code>adcs=1</code>, clock ok. Scope GP9: 12.288 MHz average, GP14 3.072 MHz, GP15 48.000 kHz.</td>
+</tr>
+<tr>
+<td>Bench 1b</td>
+<td>Clock quality: ADC noise floor and spurs with the Pico's SCKI, then with a 12.288 MHz crystal oscillator into U2 instead.</td>
+</tr>
+<tr>
+<td>Bench 2</td>
+<td>Each ADC position in turn: level, L/R order, line numbering.</td>
+</tr>
+<tr>
+<td>Delays</td>
+<td><code>delay fl 10</code>: a click on FL arrives 10 ms after FR (scope both). Lip-sync with a TV: a clap or a sync test video, adjust <code>delay lipsync</code> until it matches with Dolby Digital.</td>
+</tr>
+<tr>
+<td>USB</td>
+<td>macOS, Windows 11, Linux: enumerate without drivers at 2+2/24, then <code>usbcfg 0 2 16</code> and <code>usbcfg 2 0 24</code>; then a 1-hour record/playback with no drops. Switch the computer to 44.1 kHz: <code>status</code> shows <code>@44100(resampled)</code>, no drops for an hour, also with a 44.1 kHz source on the digital input.</td>
+</tr>
+<tr>
+<td>5.1 outputs</td>
+<td>A test tone per channel (<code>ac3</code> playing a 5.1 test file through a TV or streamer): each RCA pair carries the right channels; scope the three DAC data lines against BCK. <code>ac3</code> shows no errors, and <code>ac3cpu</code> (decoder load) for 448 and 640 kbit/s 5.1.</td>
+</tr>
+<tr>
+<td>Front panel</td>
+<td>Orientation and colours; one click = one step; brightness steps look even, no PWM whine on the output; dims after the idle time and wakes on touch.</td>
+</tr>
+<tr>
+<td>Network, BLE, IR</td>
+<td>Web UI from phone and desktop; BLE <code>master down</code>; each IR key, repeat on hold, learning.</td>
+</tr>
+<tr>
+<td>De-pop, speakers</td>
+<td>Scope XSMT, AMP_MUTE and a speaker output at power-up and down: AMP_MUTE falls ≈ 1 s after power-up and rises at once on unplugging, before +24V has dropped below about 19 V; no thump on any of the six speakers; full scale stays just below amplifier clipping. Confirm AMP_MUTE high silences each module.</td>
+</tr>
+<tr>
+<td>Digital input</td>
+<td>A CD player or streamer on optical at 32, 44.1, 48, 88.2 and 96 kHz: <code>spdif</code> shows <code>active</code>, <code>input=optical</code>, the rate and a ppm figure within a few hundred; input 1 plays, the analogue inputs and USB carry on throughout. Check <code>errors</code> stays at 0 for an hour and the ppm figure stays steady. Measure a 1 kHz and a 10 kHz tone from a test disc at the line output (expect about −90 and −75 dB residual). Try several optical receivers at 96 kHz. Unplug: input 1 goes silent at once, nothing else is disturbed. Scope GP10 and GP13 for clean edges.</td>
+</tr>
+<tr>
+<td>HDMI</td>
+<td>Samsung, LG and Sony TVs if possible: <code>hdmi</code> shows the TV connected and the right physical address; the TV lists "riban AV Amp" as a receiver; the TV remote's volume moves the master and the TV shows the level; with the TV set to PCM, TV sound plays on input 1 (<code>spdif</code> shows <code>input=ARC</code>) and takes over from optical; set to "auto"/"bitstream", the TV sends Dolby Digital and it plays in 5.1; unplugging the HDMI cable shows <code>tv=none</code> within 4 s; TV off leaves the amplifier running. Scope CEC timing against the specification.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="10-open-questions">10. Open questions</h2>
+<ol>
+<li>(Answered: the DIR9001 is gone; ARC and optical are separate inputs, ARC
+   first.) Should either be selectable by hand, or a coax input be added (a
+   third receiver like U5 on GP2 or GP3)?</li>
+<li>(Answered: USB now runs at 44.1 or 48 kHz.)</li>
+<li>(Answered: the Pico's clocks always run; USB never pauses.)</li>
+<li>Are the new pins convenient for the board layout?</li>
+<li>WiFi access-point fallback, web UI password, BLE pairing?</li>
+<li>A USB vendor/product ID (currently placeholders)?</li>
+<li>(Answered: stereo sources stay on the front pair.) Bass management for
+   small speakers (low frequencies of every channel to the LFE output, with a
+   crossover) is still possible on core 1 if wanted.</li>
+<li>(Answered: hot plug is back, on GP16.)</li>
+<li>(Answered: three amplifiers, now TPA3116D2 modules with CS.)</li>
+<li>(Answered: lip-sync and per-output delays added.) Trim range (−20…+10 dB)
+    and DRC default (on) right?</li>
+<li>(Answered: DTS and DD+ are not needed.)</li>
+<li>(Answered: CS is the chip's MUTE, high = off; Q2 now inverts READY.)</li>
+<li>(Answered: the 24 V 9.2 A KPPX supply is fine.)</li>
+<li>(Answered: lip-sync 0–250 ms, Dolby Digital from the digital input only.)</li>
+<li>(Answered: passive subwoofer on A3's right channel; every output also has
+    its RCA line output, so a powered subwoofer works too.)</li>
+<li>(Answered: version 0.1.0 and "Copyright 2026 riban" are right.)</li>
+<li>The status bar shows TV (HDMI TV connected) and ARC or OPT (the digital
+    input playing). Are those labels clear?</li>
+<li>Which optical receiver? It must be a 3.3 V part; at 88.2/96 kHz its
+    pulse-width distortion must be within about ±8 ns. A bench test of a few
+    parts at 96 kHz would settle it.</li>
+</ol></main></div>
+</body>
+</html>

@@ -1319,6 +1319,7 @@ p{margin:0 0 12px;max-width:72ch}
 .figs div:last-child{border-right:0}
 .figs b{display:block;font-size:clamp(24px,3vw,32px);line-height:1.1;white-space:nowrap}
 .figs span{color:var(--dim);font-size:14px}
+.home{margin:0 0 10px;font-size:15px}.home a{color:var(--dim)}
 nav.scroll{display:flex;gap:4px;overflow-x:auto;padding:10px max(4vw,16px);border-block:1px solid var(--rule);background:var(--bg)}
 nav a{flex:none;color:var(--ink);text-decoration:none;padding:10px 12px;border-radius:6px;font-size:15px}
 nav a:hover,nav a:focus-visible{background:var(--panel);outline:none}
@@ -1401,6 +1402,7 @@ def page():
 </head>
 <body>
 <header class="band"><div class="wrap">
+<p class="home"><a href="../index.html">← riban AV Amp documentation</a></p>
 <h1>riban AV Amp hardware</h1>
 <p class="lead">An audio-video amplifier with a 5.1 output: up to four stereo line inputs, USB playback and a digital input (the TV's sound over HDMI ARC, or optical S/PDIF) mixed to the front pair, and Dolby Digital from the digital input decoded by the Pico to all six channels. One main board carries the Pico 2 W, an ARC receiver, two clock buffers and the power supply. Four PCM1808 modules and three PCM5102A modules (front, centre and LFE, surround) plug into it with JST XH cables, and each module's audio lead is wired straight to a pair of RCA sockets. The Pico generates every clock; it decodes the digital input itself and converts it from the source's clock to its own 48 kHz. A display with a rotary encoder, an IR remote and the TV's own remote (by HDMI CEC) run the amplifier, and three TPA3116D2 amplifiers, one per DAC, drive six speakers from the same 24 V supply.</p>
 <div class="figs">
