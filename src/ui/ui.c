@@ -680,6 +680,55 @@ static void meter_pair_v(int x, int y, int w, int h, int gap, int kind, int idx,
     meter_v(x + w + gap, y, w, h, control_meter_db(kind, idx, 1), dim);
 }
 
+// Status bar icons (4-bit alpha): Bluetooth rune, Dolby double-D, WiFi.
+static const uint8_t icon_bt_a[] = {   // 9 x 13
+     0,  0,  0,  2, 14,  7,  0,  0,  0,
+     0,  0,  0,  4, 15, 15,  8,  0,  0,
+     0,  0,  0,  4, 15, 14, 15,  8,  0,
+     1, 11,  4,  4, 15,  6, 13, 15,  5,
+     1, 13, 15,  9, 15, 13, 15, 11,  1,
+     0,  1, 13, 15, 15, 15, 10,  0,  0,
+     0,  0,  1, 15, 15, 12,  0,  0,  0,
+     0,  1, 13, 15, 15, 15, 10,  0,  0,
+     1, 13, 15,  9, 15, 13, 15, 11,  1,
+     1, 11,  4,  4, 15,  6, 13, 15,  5,
+     0,  0,  0,  4, 15, 14, 15,  8,  0,
+     0,  0,  0,  4, 15, 15,  8,  0,  0,
+     0,  0,  0,  2, 14,  7,  0,  0,  0,
+};
+static const gfx_icon_t icon_bt = { 9, 13, icon_bt_a };
+static const uint8_t icon_dolby_a[] = {   // 17 x 12
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+    15,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0, 15,
+    15,  0,  8, 10,  7,  1,  0,  0,  0,  0,  0,  1,  7, 10,  8,  0, 15,
+    15,  0, 11, 15, 15, 14,  4,  0,  0,  0,  4, 14, 15, 15, 11,  0, 15,
+    15,  0, 11, 15, 15, 15, 15,  3,  0,  3, 15, 15, 15, 15, 11,  0, 15,
+    15,  0, 11, 15, 15, 15, 15,  8,  0,  8, 15, 15, 15, 15, 11,  0, 15,
+    15,  0, 11, 15, 15, 15, 15,  8,  0,  8, 15, 15, 15, 15, 11,  0, 15,
+    15,  0, 11, 15, 15, 15, 15,  3,  0,  3, 15, 15, 15, 15, 11,  0, 15,
+    15,  0, 11, 15, 15, 14,  4,  0,  0,  0,  4, 14, 15, 15, 11,  0, 15,
+    15,  0,  8, 10,  7,  1,  0,  0,  0,  0,  0,  1,  7, 10,  8,  0, 15,
+    15,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0, 15,
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+};
+static const gfx_icon_t icon_dolby = { 17, 12, icon_dolby_a };
+static const uint8_t icon_wifi_a[] = {   // 17 x 13
+     0,  0,  4, 12, 15, 15, 15, 13, 13, 13, 15, 15, 15, 12,  4,  0,  0,
+     1, 10, 15, 15, 10,  4,  1,  0,  0,  0,  1,  4, 10, 15, 15, 10,  1,
+    12, 15, 11,  2,  0,  0,  3,  6,  8,  6,  3,  0,  0,  2, 11, 15, 12,
+     7,  8,  0,  0,  8, 14, 15, 15, 15, 15, 15, 14,  8,  0,  0,  8,  7,
+     0,  0,  2, 13, 15, 14,  8,  5,  4,  5,  8, 14, 15, 13,  2,  0,  0,
+     0,  0,  6, 15,  7,  0,  0,  0,  0,  0,  0,  0,  7, 15,  6,  0,  0,
+     0,  0,  0,  2,  0,  3, 10, 14, 15, 14, 10,  3,  0,  2,  0,  0,  0,
+     0,  0,  0,  0,  2, 15, 15, 12,  9, 12, 15, 15,  2,  0,  0,  0,  0,
+     0,  0,  0,  0,  0,  6,  4,  0,  0,  0,  4,  6,  0,  0,  0,  0,  0,
+     0,  0,  0,  0,  0,  0,  0,  0,  3,  0,  0,  0,  0,  0,  0,  0,  0,
+     0,  0,  0,  0,  0,  0,  0, 11, 15, 11,  0,  0,  0,  0,  0,  0,  0,
+     0,  0,  0,  0,  0,  0,  1, 15, 15, 15,  1,  0,  0,  0,  0,  0,  0,
+     0,  0,  0,  0,  0,  0,  0,  9, 15,  9,  0,  0,  0,  0,  0,  0,  0,
+};
+static const gfx_icon_t icon_wifi = { 17, 13, icon_wifi_a };
+
 static void title_bar(const char *title) {
     ui_status_t st;
     ui_host_status(&st);
@@ -688,17 +737,17 @@ static void title_bar(const char *title) {
     // another comes or goes; an absent one leaves its slot empty. Off-state
     // colours: dim. WiFi and BT only on the Pico 2 W.
     enum { GAP = 7 };
-    const int x_wifi = GFX_W - 6 - gfx_text_w(&font_sm, "WiFi");
-    const int x_bt = x_wifi - GAP - gfx_text_w(&font_sm, "BT");
-    const int x_dd = (st.wireless ? x_bt : x_wifi + gfx_text_w(&font_sm, "WiFi") + GAP) - GAP - gfx_text_w(&font_sm, "AC-3");
+    const int x_wifi = GFX_W - 6 - icon_wifi.w;
+    const int x_bt = x_wifi - GAP - icon_bt.w;
+    const int x_dd = (st.wireless ? x_bt : GFX_W - 6 + GAP) - GAP - icon_dolby.w;
     const int x_dig = x_dd - GAP - gfx_text_w(&font_sm, "S/PDIF");
     const int x_tv = x_dig - GAP - gfx_text_w(&font_sm, "TV");
     const int x_usb = x_tv - GAP - gfx_text_w(&font_sm, "USB");
     if (st.wireless) {
-        gfx_text(&font_sm, x_wifi, 16, "WiFi", strcmp(st.wifi, "connected") == 0 ? C_OK : C_DIM);
-        gfx_text(&font_sm, x_bt, 16, "BT", st.ble ? C_OK : C_DIM);
+        gfx_icon(&icon_wifi, x_wifi, 11 - icon_wifi.h / 2, strcmp(st.wifi, "connected") == 0 ? C_OK : C_DIM);
+        gfx_icon(&icon_bt, x_bt, 11 - icon_bt.h / 2, st.ble ? C_OK : C_DIM);
     }
-    if (st.ac3) gfx_text(&font_sm, x_dd, 16, "AC-3", st.ac3 == 2 ? C_OK : C_TEXT);
+    if (st.ac3) gfx_icon(&icon_dolby, x_dd, 11 - icon_dolby.h / 2, st.ac3 == 2 ? C_OK : C_TEXT);
     if (st.spdif_signal) {
         const char *d = strcmp(st.spdif_src, "ARC") == 0 ? "ARC" : "S/PDIF";
         gfx_text(&font_sm, x_dig, 16, d, st.spdif_on ? C_OK : C_TEXT);

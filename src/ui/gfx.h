@@ -29,3 +29,11 @@ int gfx_text_r(const font_t *f, int xr, int y, const char *s, uint16_t c);   // 
 int gfx_text_c(const font_t *f, int xc, int y, const char *s, uint16_t c);   // centred on xc
 // Draw text truncated with ".." to fit `maxw` pixels.
 int gfx_text_fit(const font_t *f, int x, int y, const char *s, int maxw, uint16_t c);
+
+// Anti-aliased icon: one alpha value (0..15) per pixel, rows top to bottom.
+typedef struct {
+    uint8_t w, h;
+    const uint8_t *a;
+} gfx_icon_t;
+
+void gfx_icon(const gfx_icon_t *ic, int x, int y, uint16_t c);   // x, y: top left

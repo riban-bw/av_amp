@@ -47,6 +47,18 @@ static inline void blend(uint16_t *p, uint16_t c, unsigned a) {
     *p = (uint16_t)((r << 11) | (g << 5) | b);
 }
 
+void gfx_icon(const gfx_icon_t *ic, int x, int y, uint16_t c) {
+    for (int j = 0; j < ic->h; j++) {
+        int yy = y + j;
+        if (yy < cy0 || yy >= cy1) continue;
+        for (int i = 0; i < ic->w; i++) {
+            int xx = x + i;
+            if (xx < cx0 || xx >= cx1) continue;
+            blend(&gfx_fb[yy * GFX_W + xx], c, ic->a[j * ic->w + i]);
+        }
+    }
+}
+
 static const glyph_t *glyph(const font_t *f, char ch) {
     unsigned char u = (unsigned char)ch;
     if (u < f->first || u > f->last) u = '?';
