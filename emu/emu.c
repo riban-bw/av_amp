@@ -405,6 +405,7 @@ void ui_host_status(ui_status_t *st) {
     st->usb_ok = u->ok;
     st->usb_resampling = u->resampling;
     control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);
+    st->ac3 = strncmp(st->spdif_fmt, "Dolby", 5) != 0 ? 0 : (engine_ac3.play == AC3_PLAYING ? 2 : 1);
     hdmi_status_t h;
     hdmi_status(&h);
     st->tv = h.tv;
@@ -424,6 +425,13 @@ static float sig_target[N_IN];
 static bool signals_on = true;
 
 static void simulate_audio(void) {
+    // No audio clock: the converters and the engine (paced by the ADC DMA) stop,
+    // so nothing is processed and every meter falls to silence.
+    if (!clock_ok) {
+        for (int i = 0; i < (int)N_IN; i++) engine_meters.in[i][0] = engine_meters.in[i][1] = 0.0f;
+        for (int c = 0; c < (int)N_OUT; c++) engine_meters.out[c] = 0.0f;
+        return;
+    }
     float e[2] = { 0.0f, 0.0f };   // uncorrelated inputs: powers add
     for (int i = 0; i < (int)N_IN; i++) {
         if (js_random() < 0.08f) {   // new phrase level, -30 .. -4 dBFS
@@ -434,7 +442,6 @@ static void simulate_audio(void) {
             float wob = 0.7f + 0.3f * js_random();
             sig_level[i][s] += (sig_target[i] - sig_level[i][s]) * 0.3f;
             float raw = (signals_on && mixer_in_present[i]) ? sig_level[i][s] * wob : 0.0f;
-            if (!clock_ok && i >= (int)IN_ADC0 && i < (int)(IN_ADC0 + N_ADC)) raw = 0.0f;
             if (i == (int)IN_USB && engine_params.usb_mute) raw = 0.0f;   // clocks not at 44.1/48 kHz
             if (i == (int)IN_SPDIF && engine_ac3.play == AC3_PLAYING) raw = 0.0f;   // goes to all six below
             float v = raw * engine_params.in_gain[i];

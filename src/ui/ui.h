@@ -31,10 +31,11 @@ typedef struct {
     uint32_t spdif_fs;       // its sample rate, Hz (0 = not yet known)
     uint32_t fs;             // the mixer's sample rate, Hz (48 kHz)
     char spdif_fmt[24];      // "PCM", "Dolby 3/2.1", "unsupported", "" (control_spdif_desc)
+    uint8_t ac3;             // Dolby Digital: 0 none, 1 detected (starting), 2 decoding
     bool usb_ok;             // USB audio runs (clocks at 44.1 or 48 kHz)
     bool usb_resampling;     // ... resampled: the computer chose the other rate
     // HDMI
-    bool tv;                 // TV connected (answers on DDC)
+    bool tv;                 // TV connected (hot plug, or answers on DDC)
     char tv_pa[16];          // "1.0.0.0", or "none"
     bool cec_claimed;        // CEC logical address 5 (Audio System)
     bool arc, arc_refused;   // Audio Return Channel running / declined by the TV

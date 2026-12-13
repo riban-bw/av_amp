@@ -684,24 +684,30 @@ static void title_bar(const char *title) {
     ui_status_t st;
     ui_host_status(&st);
     gfx_fill(0, 0, GFX_W, 22, C_BAR);
-    int x = GFX_W - 6;
+    // Indicators in fixed slots (left edges, right to left), so none moves when
+    // another comes or goes; an absent one leaves its slot empty. Off-state
+    // colours: dim. WiFi and BT only on the Pico 2 W.
+    enum { GAP = 7 };
+    const int x_wifi = GFX_W - 6 - gfx_text_w(&font_sm, "WiFi");
+    const int x_bt = x_wifi - GAP - gfx_text_w(&font_sm, "BT");
+    const int x_dd = (st.wireless ? x_bt : x_wifi + gfx_text_w(&font_sm, "WiFi") + GAP) - GAP - gfx_text_w(&font_sm, "AC-3");
+    const int x_dig = x_dd - GAP - gfx_text_w(&font_sm, "S/PDIF");
+    const int x_tv = x_dig - GAP - gfx_text_w(&font_sm, "TV");
+    const int x_usb = x_tv - GAP - gfx_text_w(&font_sm, "USB");
     if (st.wireless) {
-        const char *wifi_lbl = "WiFi";
-        uint16_t wc = strcmp(st.wifi, "connected") == 0 ? C_OK : C_DIM;
-        x = gfx_text_r(&font_sm, x, 16, wifi_lbl, wc) - gfx_text_w(&font_sm, wifi_lbl) - 10;
+        gfx_text(&font_sm, x_wifi, 16, "WiFi", strcmp(st.wifi, "connected") == 0 ? C_OK : C_DIM);
+        gfx_text(&font_sm, x_bt, 16, "BT", st.ble ? C_OK : C_DIM);
     }
-    if (st.spdif_on) {
-        const char *d = strcmp(st.spdif_src, "ARC") == 0 ? "ARC" : "OPT";
-        x = gfx_text_r(&font_sm, x, 16, d, C_OK) - gfx_text_w(&font_sm, d) - 10;
+    if (st.ac3) gfx_text(&font_sm, x_dd, 16, "AC-3", st.ac3 == 2 ? C_OK : C_TEXT);
+    if (st.spdif_signal) {
+        const char *d = strcmp(st.spdif_src, "ARC") == 0 ? "ARC" : "S/PDIF";
+        gfx_text(&font_sm, x_dig, 16, d, st.spdif_on ? C_OK : C_TEXT);
     }
-    if (st.tv) {
-        uint16_t tc = st.sam ? C_OK : C_TEXT;
-        x = gfx_text_r(&font_sm, x, 16, "TV", tc) - gfx_text_w(&font_sm, "TV") - 10;
-    }
-    uint16_t uc = st.usb_streaming ? C_OK : (st.usb_mounted ? C_TEXT : C_DIM);
-    x = gfx_text_r(&font_sm, x, 16, "USB", uc) - gfx_text_w(&font_sm, "USB") - 10;
-    x = gfx_text_r(&font_sm, x, 16, "CLK", st.clock_ok ? C_OK : C_MUTE) - gfx_text_w(&font_sm, "CLK") - 10;
-    gfx_text_fit(&font_md, 8, 17, title, x - 14, C_TEXT);
+    gfx_text(&font_sm, x_tv, 16, "TV", st.tv ? (st.sam ? C_OK : C_TEXT) : C_DIM);
+    gfx_text(&font_sm, x_usb, 16, "USB", st.usb_streaming ? C_OK : (st.usb_mounted ? C_TEXT : C_DIM));
+    // No audio clock is a hardware fault that stops all audio: it takes the title's place.
+    if (!st.clock_ok) gfx_text_fit(&font_md, 8, 17, "No audio clock", x_usb - 12, C_MUTE);
+    else gfx_text_fit(&font_md, 8, 17, title, x_usb - 12, C_TEXT);
 }
 
 static void footer(const char *hint) {

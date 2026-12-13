@@ -11,8 +11,10 @@
 #include "hdmi.h"
 #include "cec.h"
 #include "spdif.h"
+#include "audio_engine.h"
 
 #include <stdio.h>
+#include <string.h>
 #include "pico/stdlib.h"
 #include "hardware/spi.h"
 #include "hardware/dma.h"
@@ -165,6 +167,7 @@ void ui_host_status(ui_status_t *st) {
     st->usb_ok = u->ok;
     st->usb_resampling = u->resampling;
     control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);
+    st->ac3 = strncmp(st->spdif_fmt, "Dolby", 5) != 0 ? 0 : (engine_ac3.play == AC3_PLAYING ? 2 : 1);
     hdmi_status_t h;
     hdmi_status(&h);
     st->tv = h.tv;
