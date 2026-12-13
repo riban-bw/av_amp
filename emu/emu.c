@@ -470,9 +470,14 @@ EXPORT("emu_init") void emu_init(void) {
 
 // Advance time and redraw. Call once per animation frame.
 EXPORT("emu_frame") void emu_frame(uint32_t ms) {
+    // The simulated engine steps every 50 ms on its own clock: animation frames
+    // come every ~16 ms, so stepping from the frame time would never reach 50 ms.
+    static uint64_t sim_us;
     uint64_t t = (uint64_t)ms * 1000u;
-    while (now_us + 50000u <= t) {   // engine meters update every 50 ms
-        now_us += 50000u;
+    if (t > sim_us + 2000000u) sim_us = t - 2000000u;   // after a long pause (hidden tab): catch up 2 s at most
+    while (sim_us + 50000u <= t) {   // engine meters update every 50 ms
+        sim_us += 50000u;
+        if (sim_us > now_us) now_us = sim_us;
         simulate_audio();
         control_task();
     }
