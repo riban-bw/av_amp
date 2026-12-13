@@ -157,9 +157,11 @@ void ui_host_status(ui_status_t *st) {
     net_ip_str(st->ip, sizeof st->ip);
     spdif_status_t sp;
     spdif_status(&sp);
-    st->spdif_locked = sp.locked;
-    st->spdif_master = sp.master;
-    st->fs = sp.master && sp.fs ? sp.fs : AUDIO_FS;
+    st->spdif_signal = sp.src >= 0;
+    st->spdif_on = sp.state == SPDIF_ACTIVE;
+    st->spdif_src = spdif_src_name(sp.src);
+    st->spdif_fs = sp.fs;
+    st->fs = AUDIO_FS;
     st->usb_ok = u->ok;
     st->usb_resampling = u->resampling;
     control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);

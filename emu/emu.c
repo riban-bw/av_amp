@@ -269,22 +269,23 @@ void hw_refresh_presence(void) {
     mixer_in_present[IN_USB] = settings.usb_play_ch != 0;
 }
 
-// Simulated S/PDIF: the DIR9001 locked (it then becomes the clock master) at a rate.
-static bool spdif_lock = true, spdif_ac3;
+// Simulated digital inputs: a signal on ARC and/or optical (ARC plays first),
+// at a rate, resampled to the mixer's 48 kHz.
+static bool spdif_arc = true, spdif_opt, spdif_ac3;
 static uint32_t spdif_fs = 48000, usb_fs = 48000;
 static uint32_t spdif_switches;
+static int spdif_src = -1;
 static void spdif_sim(void) {
-    bool was = mixer_in_present[IN_SPDIF];
-    mixer_in_present[IN_SPDIF] = spdif_lock && clock_ok;
-    if (was != mixer_in_present[IN_SPDIF]) spdif_switches++;
-    uint32_t clock_fs = mixer_in_present[IN_SPDIF] ? spdif_fs : AUDIO_FS;
-    bool ok = clock_fs == 44100 || clock_fs == 48000;
-    engine_params.usb_mute = !ok;
+    int src = !clock_ok ? -1 : (spdif_arc ? (int)SP_ARC : (spdif_opt ? (int)SP_OPT : -1));
+    if (src != spdif_src) spdif_switches++;
+    spdif_src = src;
+    mixer_in_present[IN_SPDIF] = src >= 0;
+    const uint32_t clock_fs = AUDIO_FS;     // the Pico is always the clock master
+    engine_params.usb_mute = 0;
     usb_st.usb_fs = usb_fs;
     usb_st.clock_fs = clock_fs;
-    mixer_set_fs(clock_fs);
-    usb_st.ok = ok;
-    usb_st.resampling = ok && clock_fs != usb_fs;
+    usb_st.ok = true;
+    usb_st.resampling = clock_fs != usb_fs;
     bool dd = spdif_ac3 && mixer_in_present[IN_SPDIF] && spdif_fs <= 48000;
     engine_ac3.bitstream = dd;
     engine_ac3.data_type = dd ? 1 : 0;
@@ -293,21 +294,26 @@ static void spdif_sim(void) {
     engine_ac3.lfeon = 1;
     engine_ac3.bitrate = 448;
     engine_ac3.fs = dd ? spdif_fs : 0;
-    // Plausible loads for the Info screen: about 22 % mix, 38 % Dolby decoder.
-    engine_stats.max_cycles = (uint32_t)(153600000ull * BLOCK_FRAMES / clock_fs * 22 / 100);
-    if (dd) engine_ac3.max_cycles = (uint32_t)(153600000ull * 1536u / clock_fs * 38 / 100);
+    // Plausible loads for the Info screen: about 30 % mix and resampler, 38 % Dolby decoder.
+    engine_stats.max_cycles = (uint32_t)(153600000ull * BLOCK_FRAMES / clock_fs * 30 / 100);
+    if (dd) engine_ac3.max_cycles = (uint32_t)(153600000ull * 1536u / spdif_fs * 38 / 100);
     mixer_apply();
 }
 void spdif_status(spdif_status_t *s) {
     memset(s, 0, sizeof *s);
-    s->locked = spdif_lock;
-    s->master = mixer_in_present[IN_SPDIF];
-    s->state = s->master ? SPDIF_ACTIVE : SPDIF_NONE;
-    s->fs = s->master ? spdif_fs : AUDIO_FS;
+    s->src = spdif_src;
+    s->signal[SP_ARC] = spdif_arc;
+    s->signal[SP_OPT] = spdif_opt;
+    s->state = spdif_src >= 0 ? SPDIF_ACTIVE : SPDIF_NONE;
+    s->fs = spdif_src >= 0 ? spdif_fs : 0;
+    s->ppm = spdif_src >= 0 ? 37.5f : 0.0f;
     s->switches = spdif_switches;
 }
 const char *spdif_state_name(spdif_state_t s) {
-    return s == SPDIF_ACTIVE ? "active" : (s == SPDIF_LOCKING ? "locking" : (s == SPDIF_SWITCHING ? "switching" : "none"));
+    return s == SPDIF_ACTIVE ? "active" : (s == SPDIF_ACQUIRING ? "acquiring" : "none");
+}
+const char *spdif_src_name(int src) {
+    return src == (int)SP_ARC ? "ARC" : (src == (int)SP_OPT ? "optical" : "none");
 }
 
 // Simulated HDMI: a TV that hands over its sound (system audio + ARC) when CEC is on.
@@ -390,9 +396,11 @@ void ui_host_status(ui_status_t *st) {
     net_ip_str(st->ip, sizeof st->ip);
     spdif_status_t sp;
     spdif_status(&sp);
-    st->spdif_locked = sp.locked;
-    st->spdif_master = sp.master;
-    st->fs = sp.fs;
+    st->spdif_signal = sp.src >= 0;
+    st->spdif_on = sp.state == SPDIF_ACTIVE;
+    st->spdif_src = spdif_src_name(sp.src);
+    st->spdif_fs = sp.fs;
+    st->fs = AUDIO_FS;
     st->usb_ok = u->ok;
     st->usb_resampling = u->resampling;
     control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);
@@ -499,8 +507,8 @@ EXPORT("emu_exec") int emu_exec(void) {
 
 // Simulated hardware: 0 adc mask, 1 clock, 2 usb mounted, 3 usb streaming,
 // 4 wifi link, 5 bluetooth, 6 test signals, 7 board is a Pico 2 W, 8 TV on HDMI,
-// 9 S/PDIF signal (DIR9001 locked), 10 S/PDIF sample rate in Hz,
-// 11 S/PDIF carries Dolby Digital 5.1, 12 USB sample rate chosen by the computer.
+// 9 signal on HDMI ARC, 10 digital input sample rate in Hz, 11 it carries Dolby
+// Digital 5.1, 12 USB sample rate chosen by the computer, 13 signal on optical.
 EXPORT("emu_set") void emu_set(int what, int v) {
     switch (what) {
     case 1: clock_ok = v; spdif_sim(); break;
@@ -511,10 +519,11 @@ EXPORT("emu_set") void emu_set(int what, int v) {
     case 6: signals_on = v; break;
     case 7: wireless = v; break;
     case 8: tv_on = v; break;
-    case 9: spdif_lock = v; spdif_sim(); break;
+    case 9: spdif_arc = v; spdif_sim(); break;
     case 10: spdif_fs = (uint32_t)v; spdif_sim(); break;
     case 11: spdif_ac3 = v; spdif_sim(); break;
     case 12: usb_fs = (uint32_t)v; spdif_sim(); break;
+    case 13: spdif_opt = v; spdif_sim(); break;
     }
 }
 
@@ -529,10 +538,11 @@ EXPORT("emu_get") int emu_get(int what) {
     case 6: return signals_on;
     case 7: return wireless;
     case 8: return tv_on;
-    case 9: return spdif_lock;
+    case 9: return spdif_arc;
     case 10: return (int)spdif_fs;
     case 11: return spdif_ac3;
     case 12: return (int)usb_fs;
+    case 13: return spdif_opt;
     }
     return 0;
 }

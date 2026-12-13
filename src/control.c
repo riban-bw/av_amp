@@ -197,11 +197,11 @@ static const char *ac3_mode(void) {
     return buf;
 }
 
-// What the S/PDIF input carries: "pcm", "ac3", "other" (a format we can't play) or "none".
+// What the digital input carries: "pcm", "ac3", "other" (a format we can't play) or "none".
 static const char *spdif_format(void) {
     spdif_status_t sp;
     spdif_status(&sp);
-    if (!sp.master) return "none";
+    if (sp.state != SPDIF_ACTIVE) return "none";
     if (!engine_ac3.bitstream) return "pcm";
     // AC-3 bursts, or null/pause bursts between them (IEC 61937 types 1, 0, 3).
     uint8_t t = engine_ac3.data_type;
@@ -225,22 +225,16 @@ static void json_ac3(sb_t *s) {
               (unsigned long)engine_ac3.dropped, (unsigned long)engine_ac3.underruns, b2s(mixer.ac3_drc));
 }
 
-// The running sample rate: 48 kHz on the Pico's clocks, the source's on S/PDIF.
-static uint32_t current_fs(void) {
-    spdif_status_t sp;
-    spdif_status(&sp);
-    return sp.master && sp.fs ? sp.fs : AUDIO_FS;
-}
-
 static unsigned cpu_percent(void) {
-    uint32_t cycles_per_block = (uint32_t)((uint64_t)clock_get_hz(clk_sys) * BLOCK_FRAMES / current_fs());
+    uint32_t cycles_per_block = (uint32_t)((uint64_t)clock_get_hz(clk_sys) * BLOCK_FRAMES / AUDIO_FS);
     return (unsigned)((uint64_t)engine_stats.max_cycles * 100u / cycles_per_block);
 }
 
 // Worst AC-3 syncframe decode time against its 1536-sample period (includes
-// the mixer interrupts that pre-empt it).
+// the mixer interrupts that pre-empt it), at the stream's own rate.
 static unsigned ac3_cpu_percent(void) {
-    uint32_t cycles_per_frame = (uint32_t)((uint64_t)clock_get_hz(clk_sys) * 1536u / current_fs());
+    uint32_t fs = engine_ac3.fs ? engine_ac3.fs : AUDIO_FS;
+    uint32_t cycles_per_frame = (uint32_t)((uint64_t)clock_get_hz(clk_sys) * 1536u / fs);
     return (unsigned)((uint64_t)engine_ac3.max_cycles * 100u / cycles_per_frame);
 }
 
@@ -257,7 +251,7 @@ size_t control_state_json(char *buf, size_t cap) {
     sb_t s = { buf, cap, 0 };
     buf[0] = 0;
     sb_printf(&s, "{\"device\":\"%s\",\"fs\":%lu,\"sel\":%d,\"in\":[", DEVICE_NAME,
-              (unsigned long)current_fs(), selected + 1);
+              (unsigned long)AUDIO_FS, selected + 1);
     for (int i = 0; i < (int)N_IN; i++) { if (i) sb_printf(&s, ","); json_input(&s, i); }
     sb_printf(&s, "],\"out\":");
     json_output(&s);
@@ -279,10 +273,12 @@ size_t control_state_json(char *buf, size_t cap) {
     cec_pa_str(h.pa, pa, sizeof pa);
     spdif_status_t sp;
     spdif_status(&sp);
-    sb_printf(&s, "\"spdif\":{\"state\":\"%s\",\"locked\":%s,\"master\":%s,\"fs\":%lu,\"usb_ok\":%s},"
+    sb_printf(&s, "\"spdif\":{\"state\":\"%s\",\"src\":\"%s\",\"arc\":%s,\"optical\":%s,\"fs\":%lu,"
+                  "\"ppm\":%.1f,\"errors\":%lu,\"usb_ok\":%s},"
                   "\"hdmi\":{\"cec\":%s,\"arc_en\":%s,\"tv\":%s,\"pa\":\"%s\",\"pa_auto\":%s,"
                   "\"edid\":%s,\"la\":%u,\"arc\":%s,\"arc_refused\":%s,\"sam\":%s},",
-              spdif_state_name(sp.state), b2s(sp.locked), b2s(sp.master), (unsigned long)sp.fs, b2s(u->ok),
+              spdif_state_name(sp.state), spdif_src_name(sp.src), b2s(sp.signal[SP_ARC]), b2s(sp.signal[SP_OPT]),
+              (unsigned long)sp.fs, (double)sp.ppm, (unsigned long)sp.errors, b2s(u->ok),
               b2s(settings.cec_enabled), b2s(settings.cec_arc), b2s(h.tv), pa, b2s(settings.cec_pa == 0),
               b2s(h.pa_from_edid), h.la, b2s(h.arc), b2s(h.arc_refused), b2s(h.sam));
     sb_printf(&s, "\"usbcfg\":{\"rec\":%u,\"play\":%u,\"bits\":%u},"
@@ -317,7 +313,7 @@ static bool err(sb_t *s, const char *msg) {
 // in <n|tv|spdif|usb> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]
 static bool cmd_in(args_t *a, sb_t *s) {
     int i = a->n >= 2 ? mixer_input_parse(a->tok[1]) : -1;
-    if (i < 0) return err(s, "usage: in <n|tv|usb> ...  (1 = TV (S/PDIF), then the lines, USB last)");
+    if (i < 0) return err(s, "usage: in <n|tv|usb> ...  (1 = TV (ARC/optical), then the lines, USB last)");
     if (a->n == 2) { json_input(s, i); return true; }
     mix_input_t *in = &mixer.in[i];
     const char *what = a->tok[2];
@@ -554,7 +550,7 @@ static void cmd_status(sb_t *s) {
     net_ip_str(ip, sizeof ip);
     sb_printf(s, "ok fs=%lu adcs=%u clock=%s blocks=%lu late=%lu realign=%lu cpu=%u%% ac3cpu=%u%% clip=%lu "
                  "usb=%s%s%s@%lu%s fb=%lu fill=%lu urun=%lu orun=%lu wifi=%s ip=%s ble=%s",
-              (unsigned long)current_fs(), (unsigned)N_ADC, i2s_clock_present() ? "ok" : "MISSING",
+              (unsigned long)AUDIO_FS, (unsigned)N_ADC, i2s_clock_present() ? "ok" : "MISSING",
               (unsigned long)engine_stats.blocks, (unsigned long)engine_stats.late_blocks,
               (unsigned long)engine_stats.tx_realigns, cpu_percent(), ac3_cpu_percent(),
               (unsigned long)engine_stats.clipped,
@@ -567,8 +563,8 @@ static void cmd_status(sb_t *s) {
     hdmi_status(&h);
     spdif_status_t sp;
     spdif_status(&sp);
-    sb_printf(s, " spdif=%s/%s master=%s tv=%s", spdif_state_name(sp.state), spdif_format(),
-              sp.master ? "dir9001" : "pico", h.tv ? (h.sam ? "system-audio" : "connected") : "none");
+    sb_printf(s, " spdif=%s/%s/%s tv=%s", spdif_state_name(sp.state), spdif_src_name(sp.src), spdif_format(),
+              h.tv ? (h.sam ? "system-audio" : "connected") : "none");
 }
 
 static bool cmd_hw(args_t *a, sb_t *s) {
@@ -624,16 +620,18 @@ static bool cmd_display(args_t *a, sb_t *s) {
     return true;
 }
 
-// spdif: the S/PDIF receiver and the clock master.
+// spdif: the digital inputs (ARC, optical).
 static bool cmd_spdif(args_t *a, sb_t *s) {
     if (a->n >= 2) return err(s, "spdif (status only)");
     spdif_status_t sp;
     spdif_status(&sp);
     const usb_audio_status_t *u = usb_audio_status();
-    sb_printf(s, "ok state=%s locked=%s master=%s fs=%lu format=%s usb=%s switches=%lu", spdif_state_name(sp.state),
-              sp.locked ? "yes" : "no", sp.master ? "dir9001" : "pico", (unsigned long)sp.fs, spdif_format(),
-              u->ok ? (u->resampling ? "ok (resampled)" : "ok") : "muted (not 44.1/48 kHz)",
-              (unsigned long)sp.switches);
+    sb_printf(s, "ok state=%s input=%s arc=%s optical=%s fs=%lu ppm=%+.1f format=%s errors=%lu restarts=%lu "
+                 "usb=%s switches=%lu",
+              spdif_state_name(sp.state), spdif_src_name(sp.src), sp.signal[SP_ARC] ? "signal" : "none",
+              sp.signal[SP_OPT] ? "signal" : "none", (unsigned long)sp.fs, (double)sp.ppm, spdif_format(),
+              (unsigned long)sp.errors, (unsigned long)engine_sp.restarts,
+              u->ok ? (u->resampling ? "ok (resampled)" : "ok") : "muted (not 44.1/48 kHz)", (unsigned long)sp.switches);
     return true;
 }
 
@@ -677,14 +675,14 @@ static bool cmd_hdmi(args_t *a, sb_t *s) {
 static const char help_text[] =
     "commands (inputs are stereo; the output is 5.1):\n"
     "  status | state | meters | help\n"
-    "  in <n|tv|usb> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]   (1 = TV (S/PDIF), then lines, USB last; empty name = default)\n"
+    "  in <n|tv|usb> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]   (1 = TV (ARC/optical), then lines, USB last; empty name = default)\n"
     "  master <dB>|up|down|mute|unmute|toggle\n"
     "  out [gain <dB>] [mute on|off|toggle] [limit <-40..0>|off]   (all six outputs)\n"
     "  out trim <fl|fr|c|lfe|sl|sr|all> <-20..10>|up|down          (speaker levels)\n"
     "  delay [lipsync <0..250>|up|down]                            (Dolby Digital delay, ms, for the picture)\n"
     "  delay <fl|fr|c|lfe|sl|sr|all> <0..20>|up|down               (speaker distance, ms)\n"
     "  select <n|spdif|usb>|next|prev|master                       (IR selection)\n"
-    "  spdif                                                       (S/PDIF receiver, clock master)\n"
+    "  spdif                                                       (digital inputs: ARC, optical)\n"
     "  ac3 [drc on|off]                                            (Dolby Digital decoder)\n"
     "  hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]            (TV control)\n"
     "  hw                                                           (clock, ADC count)\n"
@@ -798,7 +796,7 @@ void control_action(ir_action_t act, bool repeat) {
         break;
     case IR_ACT_SEL_MASTER: selected = -1; break;
     default:
-        // Number keys: 1-4 = inputs, 5 = USB, 6 = S/PDIF; higher numbers are ignored.
+        // Number keys select inputs in order: 1 = TV (digital input), then the lines, USB; higher numbers are ignored.
         if (act >= IR_ACT_SEL_1 && act <= IR_ACT_SEL_9 && (int)(act - IR_ACT_SEL_1) < (int)N_IN)
             selected = (int)(act - IR_ACT_SEL_1);
         break;

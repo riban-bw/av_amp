@@ -1,9 +1,10 @@
 // UAC2 class callbacks, explicit feedback and sample bridging.
 //
 // Sample rate: the computer chooses 44.1 or 48 kHz (one clock for both
-// directions). The mixer's clocks run at 48 kHz, or at an S/PDIF source's rate.
-// When the two differ (44.1 vs 48), a fixed 147:160 resampler (resample.c)
-// bridges them in both directions; at any other clock rate USB audio is muted.
+// directions). The mixer's clocks always run at 48 kHz (the digital input is
+// resampled to it), so at 44.1 kHz a fixed 147:160 resampler (resample.c)
+// bridges them in both directions. (The muted bridge remains for any other
+// clock rate, which the clocks no longer run at.)
 //
 // Playback (computer -> mixer): packets are unpacked from 2- or 3-byte
 // little-endian samples (and resampled if needed) into usb_play_ring. Feedback
@@ -242,7 +243,7 @@ static void update_feedback(void) {
     uint32_t fill = spsc_count(&usb_play_ring) / cfg_play;
     st.play_fill_frames = fill;
     if (engine_params.usb_mute) {
-        // USB can't follow the clocks (S/PDIF master at another rate): the
+        // USB can't follow the clocks (not at 44.1 or 48 kHz): the
         // engine discards playback, so the fill level means nothing. Ask for
         // the nominal rate.
         fill_avg_q4 = (int32_t)PLAY_TARGET_FRAMES * 256;
@@ -305,14 +306,6 @@ bool tud_audio_rx_done_pre_read_cb(uint8_t rhport, uint16_t n_bytes, uint8_t fun
 // Record data (called from the main loop)
 // ---------------------------------------------------------------------------
 void usb_audio_task(void) {
-    // Follow the mixer's clock rate (S/PDIF master or not).
-    spdif_status_t sp;
-    spdif_status(&sp);
-    uint32_t cfs = sp.master ? sp.fs : AUDIO_FS;
-    if (cfs != clock_fs) {
-        clock_fs = cfs;
-        update_bridge();
-    }
     if (st.reconfiguring) {
         // Engine stopped using the rings (counts are 0): flush ours, then come back.
         spsc_skip(&usb_rec_ring, spsc_count(&usb_rec_ring));

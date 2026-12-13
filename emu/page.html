@@ -104,9 +104,10 @@
         <div><b>Keyboard</b>Click the screen, then <kbd>←</kbd> <kbd>→</kbd> or <kbd>↑</kbd> <kbd>↓</kbd> to turn,
           <kbd>Enter</kbd> or <kbd>Space</kbd> to press, <kbd>Esc</kbd> or <kbd>Backspace</kbd> for the BACK button. Hold
           <kbd>Shift</kbd> to turn fast.</div>
-        <div><b>Screens</b>Home turns the master level; BACK mutes it. Press for the menu: the stereo inputs (S/PDIF first, Line 1-4, USB;
-          S/PDIF: gain, mute), the 5.1 output (level, mute, limit, a trim per speaker, Dolby compression), delay (lip-sync for Dolby Digital, one per speaker), S/PDIF &amp; TV
-          (sample rate, format such as Dolby 3/2.1, clock master, HDMI control), USB audio, network, display and info (version, health). The backlight dims when
+        <div><b>Screens</b>Home turns the master level; BACK mutes it. Press for the menu: the stereo inputs (TV first: the
+          digital input, ARC or optical; Line 1-4, USB), the 5.1 output (level, mute, limit, a trim per speaker, Dolby compression),
+          delay (lip-sync for Dolby Digital, one per speaker), TV (which digital input plays and its sample rate, format such
+          as Dolby 3/2.1, HDMI control), USB audio, network, display and info (version, health). The backlight dims when
           idle and can blank when idle or when idle and silent (try <code>display dim 1</code>,
           <code>display blank 2</code>, or turn the signals off with <code>display silent 1</code>); the first touch only
           wakes it. Inputs can be named from a list of common sources or dialled in letter by letter.</div>
@@ -124,11 +125,13 @@
         <div class="row"><label for="s5">Bluetooth client</label><input type="checkbox" id="s5" data-k="5"></div>
         <div class="row"><label for="s6">Test signals on inputs</label><input type="checkbox" id="s6" data-k="6"></div>
         <div class="row"><label for="s8">TV on HDMI (CEC, ARC)</label><input type="checkbox" id="s8" data-k="8"></div>
-        <div class="row"><label for="s9">S/PDIF signal (DIR9001 locked)</label><input type="checkbox" id="s9" data-k="9"></div>
-        <div class="row"><label for="sfs">S/PDIF sample rate</label><select id="sfs">
+        <div class="row"><label for="s9">Signal on HDMI ARC</label><input type="checkbox" id="s9" data-k="9"></div>
+        <div class="row"><label for="s13">Signal on optical S/PDIF</label><input type="checkbox" id="s13" data-k="13"></div>
+        <div class="row"><label for="sfs">Digital input sample rate</label><select id="sfs">
           <option value="32000">32 kHz</option><option value="44100">44.1 kHz</option>
-          <option value="48000" selected>48 kHz</option><option value="96000">96 kHz</option></select></div>
-        <div class="row"><label for="s11">S/PDIF carries Dolby Digital 5.1</label><input type="checkbox" id="s11" data-k="11"></div>
+          <option value="48000" selected>48 kHz</option><option value="88200">88.2 kHz</option>
+          <option value="96000">96 kHz</option></select></div>
+        <div class="row"><label for="s11">Digital input carries Dolby Digital 5.1</label><input type="checkbox" id="s11" data-k="11"></div>
         <div class="row"><label for="sufs">USB rate chosen by the computer</label><select id="sufs">
           <option value="44100">44.1 kHz</option><option value="48000" selected>48 kHz</option></select></div>
       </div>

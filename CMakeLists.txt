@@ -54,6 +54,7 @@ add_executable(riban_av_amp
     src/cec.c
     src/hdmi.c
     src/spdif.c
+    src/asrc.c
     src/panel.c
     src/ui/ui.c
     src/ui/gfx.c

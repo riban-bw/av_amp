@@ -1,4 +1,5 @@
-// Host tests for the core-1 mixer engine (process_block, IEC 61937 + AC-3 path).
+// Host tests for the core-1 mixer engine (process_block, the digital input's
+// decoder and resampler, IEC 61937 + AC-3 path).
 // Build and run: make -C test
 #define __not_in_flash_func(f) f
 #define tight_loop_contents() do {} while (0)
@@ -11,12 +12,16 @@
 #include "../src/i2s.h"
 uint32_t i2s_rx_ring[RX_RING_WORDS];
 uint32_t i2s_tx_ring[N_DAC][TX_RING_WORDS];
-uint32_t i2s_spdif_ring[RX_RING_WORDS];
+uint32_t i2s_sp_ring[N_SPDIF][SP_RING_WORDS];
+static uint32_t sp_words[N_SPDIF];             // receiver words written (DMA position)
 uint32_t i2s_rx_frame_pos(void) { return 0; }
 uint32_t i2s_tx_frame_pos(void) { return 0; }
+uint32_t i2s_sp_word_pos(uint32_t n) { return sp_words[n] & (SP_RING_WORDS - 1u); }
 
 #include "../src/audio_engine.c"
 #include "../src/ac3.c"
+#include "../src/asrc.c"
+#include "spdif_enc.h"
 
 static const char *const mixer_names[N_OUT] = { "FL", "FR", "C", "LFE", "SL", "SR" };
 
@@ -27,9 +32,36 @@ static int failures;
 // ADC samples per frame, [line * 2 + side]; packed into the raw ring the way
 // the PIO would deliver them before every block.
 static int32_t rx_s[RING_FRAMES][N_ADC * 2];
-// S/PDIF samples per frame [side], packed onto line 0 of the S/PDIF ring; lines
-// 1-3 (GP11-13 in the real machine) carry junk that must be ignored.
+// Digital input samples per frame [side]: each block's frames are encoded
+// (biphase mark, as the optical receiver delivers them) into its ring. At 48 kHz
+// one block's frames are sp_s[block frames]; at another rate (sp_fn set) the
+// source makes sp_ratio frames per output frame from sp_fn.
 static int32_t sp_s[RING_FRAMES][2];
+static spenc_t sp_enc;
+static double sp_ratio = 1.0, sp_due;
+static void (*sp_fn)(uint32_t n, int32_t *lr);
+static uint32_t sp_n;                          // source frames sent
+
+static void sp_send(int32_t l, int32_t r) {
+    uint32_t w[8], n = 0;
+    spenc_frame(&sp_enc, l, r, w, &n);
+    for (uint32_t i = 0; i < n; i++) i2s_sp_ring[SP_OPT][sp_words[SP_OPT]++ & (SP_RING_WORDS - 1u)] = w[i];
+    sp_n++;
+}
+
+// One block of the digital input, before process_block.
+static void sp_block_in(uint32_t b) {
+    if (!sp_fn) {
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) sp_send(sp_s[b * BLOCK_FRAMES + f][0], sp_s[b * BLOCK_FRAMES + f][1]);
+        return;
+    }
+    sp_due += BLOCK_FRAMES * sp_ratio;
+    while (sp_n < (uint32_t)sp_due) {
+        int32_t lr[2];
+        sp_fn(sp_n, lr);
+        sp_send(lr[0], lr[1]);
+    }
+}
 
 static void reset_params(void) {
     engine_usb_play_ch = 2;
@@ -42,6 +74,12 @@ static void reset_params(void) {
     memset((void *)&engine_ac3, 0, sizeof engine_ac3);
     memset(rx_s, 0, sizeof rx_s);
     memset(sp_s, 0, sizeof sp_s);
+    spenc_init(&sp_enc, 0);
+    sp_fn = NULL;
+    sp_ratio = 1.0;
+    sp_due = 0;
+    sp_n = 0;
+    engine_params.sp_src = 1u + SP_OPT;            // the optical input plays
     engine_init();
 }
 
@@ -61,14 +99,8 @@ static uint32_t blk_counter;
 static void run_blocks(int n) {
     for (int i = 0; i < n; i++) {
         uint32_t b = blk_counter++ % RING_BLOCKS;
-        for (uint32_t f = 0; f < RING_FRAMES; f++) {
-            i2s_pack_frame(rx_s[f], &i2s_rx_ring[f * RX_WORDS_PER_FRAME]);
-            int32_t lanes[N_ADC * 2];
-            for (uint32_t k = 0; k < N_ADC * 2; k++) lanes[k] = (int32_t)(0x5A5A5A00u ^ (k * 0x01010100u));
-            lanes[0] = sp_s[f][0];
-            lanes[1] = sp_s[f][1];
-            i2s_pack_frame(lanes, &i2s_spdif_ring[f * RX_WORDS_PER_FRAME]);
-        }
+        for (uint32_t f = 0; f < RING_FRAMES; f++) i2s_pack_frame(rx_s[f], &i2s_rx_ring[f * RX_WORDS_PER_FRAME]);
+        sp_block_in(b);
         process_block(b, b);
     }
 }
@@ -318,28 +350,110 @@ static void test_usb_channel_counts(void) {
 }
 
 // ---------------------------------------------------------------------------
-// S/PDIF (input 6) and the USB mute used while the clocks are not at 48 kHz
+// Digital input (input 1): decoded, resampled to 48 kHz; the USB mute
 // ---------------------------------------------------------------------------
+// Frames from the digital input's newest sample `v` back: the output lags the
+// input by the resampler's fill plus up to a block of decoding.
+static int32_t sp_lag_check(int32_t want_l, int32_t want_r) {
+    return tx_ch(5, 0) == want_l && tx_ch(5, 1) == want_r;
+}
+
+static void sine_44k1(uint32_t n, int32_t *lr) {
+    double v = 0.25 * sin(2 * M_PI * 1000.0 * n / 44100.0);
+    lr[0] = s24((int32_t)(v * 8388607.0));
+    lr[1] = s24((int32_t)(-v * 8388607.0));
+}
+
 static void test_spdif(void) {
-    printf("S/PDIF is input 6: line 0 of its ring only; gain applies\n");
+    printf("digital input is input 1: at 48 kHz it passes bit-exact through the resampler; gain applies\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++) { sp_s[f][0] = s24(0x100000); sp_s[f][1] = s24(-0x080000); }
     engine_params.in_gain[IN_SPDIF] = 1.0f;
     engine_init();
     run_blocks_drain(700);
-    CHECK(tx_ch(5, 0) == s24(0x100000), "DAC L %08x", (unsigned)tx_ch(5, 0));
-    CHECK(tx_ch(5, 1) == s24(-0x080000), "DAC R %08x", (unsigned)tx_ch(5, 1));
+    CHECK(engine_sp.state == SPE_RUN && engine_sp.fs == 48000, "state %u fs %u", engine_sp.state, engine_sp.fs);
+    CHECK(sp_lag_check(s24(0x100000), s24(-0x080000)), "DAC %08x %08x", (unsigned)tx_ch(5, 0), (unsigned)tx_ch(5, 1));
     CHECK(fabsf(engine_meters.in[IN_SPDIF][0] - 0.125f) < 1e-6f, "meter %.6f", engine_meters.in[IN_SPDIF][0]);
+    CHECK(engine_sp.restarts == 0 && engine_sp.parity_errors == 0, "restarts %u parity %u", engine_sp.restarts,
+          engine_sp.parity_errors);
 
     engine_params.in_gain[IN_SPDIF] = 0.5f;
     run_blocks_drain(400);
     CHECK(tx_ch(5, 0) == s24(0x080000), "half gain DAC L %08x", (unsigned)tx_ch(5, 0));
 
-    engine_params.in_gain[IN_SPDIF] = 0.0f;          // not the clock master: muted by mixer.c
+    engine_params.in_gain[IN_SPDIF] = 0.0f;          // no signal: muted by mixer.c
     run_blocks_drain(400);
     CHECK(tx_ch(5, 0) == 0 && tx_ch(5, 1) == 0, "off: DAC %08x %08x", (unsigned)tx_ch(5, 0), (unsigned)tx_ch(5, 1));
 
-    printf("USB mute (clocks not at 48 kHz): USB play silent and flushed, record zeros, S/PDIF plays\n");
+    printf("digital input: no input selected is silent; switching input starts it over\n");
+    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.sp_src = 0;
+    run_blocks_drain(50);
+    CHECK(engine_sp.state == SPE_OFF && tx_ch(5, 0) == 0, "state %u DAC %08x", engine_sp.state, (unsigned)tx_ch(5, 0));
+    engine_params.sp_src = 1u + SP_OPT;
+    run_blocks_drain(100);
+    CHECK(engine_sp.state == SPE_ACQUIRE && tx_ch(5, 0) == 0, "measuring: state %u DAC %08x", engine_sp.state,
+          (unsigned)tx_ch(5, 0));
+    run_blocks_drain(100);
+    CHECK(engine_sp.state == SPE_RUN && tx_ch(5, 0) == s24(0x100000), "state %u DAC %08x", engine_sp.state,
+          (unsigned)tx_ch(5, 0));
+
+    printf("digital input at 44.1 kHz (+120 ppm): rate measured, 1 kHz tone resampled at its level\n");
+    reset_params();
+    sp_fn = sine_44k1;
+    sp_ratio = 44100.0 * (1 + 120e-6) / 48000.0;
+    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_init();
+    run_blocks_drain(9000);                           // 3 s: past the resampler's fast phase
+    CHECK(engine_sp.state == SPE_RUN && engine_sp.fs == 44100, "state %u fs %u", engine_sp.state, engine_sp.fs);
+    CHECK(fabsf(engine_sp.ppm - 120.0f) < 20.0f, "ppm %.1f", engine_sp.ppm);
+    static float y[2][4800];
+    for (uint32_t i = 0; i < 300; i++) {
+        uint32_t b = blk_counter % RING_BLOCKS;
+        run_blocks_drain(1);
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+            y[0][i * BLOCK_FRAMES + f] = (float)tx_out(b * BLOCK_FRAMES + f, OUT_FL) / 2147483648.0f;
+            y[1][i * BLOCK_FRAMES + f] = (float)tx_out(b * BLOCK_FRAMES + f, OUT_FR) / 2147483648.0f;
+        }
+    }
+    // The source's clock is 120 ppm fast, so its tone is too.
+    const double ft = 1000.0 * (1 + 120e-6);
+    double sc = 0, ss = 0, e = 0;
+    for (uint32_t i = 0; i < 4800; i++) {
+        sc += y[0][i] * cos(2 * M_PI * ft * i / 48000.0);
+        ss += y[0][i] * sin(2 * M_PI * ft * i / 48000.0);
+    }
+    double amp = 2 * sqrt(sc * sc + ss * ss) / 4800, ph = atan2(ss, sc);
+    for (uint32_t i = 0; i < 4800; i++) {
+        double d = y[0][i] - amp * cos(2 * M_PI * ft * i / 48000.0 - ph);
+        e += d * d;
+    }
+    double snr = 10 * log10(amp * amp / 2 / (e / 4800));
+    int side = 0;
+    for (uint32_t i = 0; i < 4800; i++) if (fabsf(y[0][i] + y[1][i]) > 1e-6f) side++;
+    printf("  level %.4f (want 0.25), SNR %.1f dB, %+.1f ppm\n", amp, snr, (double)engine_sp.ppm);
+    // Over 100 ms: includes the slow wander of the control loop (the converter
+    // alone, in test_asrc, measures in 10 ms windows).
+    CHECK(fabs(amp - 0.25) < 0.001 && snr > 75, "level %.4f SNR %.1f", amp, snr);
+    CHECK(side == 0, "%d frames where R is not -L", side);
+    CHECK(engine_sp.restarts == 0, "restarts %u", engine_sp.restarts);
+
+    printf("digital input: the signal stops, then returns at 48 kHz: measured again and plays\n");
+    sp_fn = NULL;
+    for (uint32_t f = 0; f < RING_FRAMES; f++) sp_s[f][0] = sp_s[f][1] = s24(0x100000);
+    uint32_t r0 = engine_sp.restarts;
+    for (int i = 0; i < 100; i++) {                   // 33 ms of a stuck line
+        uint32_t b = blk_counter++ % RING_BLOCKS;
+        for (uint32_t w = 0; w < BLOCK_FRAMES * 4; w++) i2s_sp_ring[SP_OPT][sp_words[SP_OPT]++ & (SP_RING_WORDS - 1u)] = 0;
+        process_block(b, b);
+    }
+    CHECK(engine_sp.restarts > r0 && engine_sp.state == SPE_ACQUIRE, "restarts %u state %u", engine_sp.restarts,
+          engine_sp.state);
+    run_blocks_drain(400);
+    CHECK(engine_sp.state == SPE_RUN && engine_sp.fs == 48000 && tx_ch(5, 0) == s24(0x100000), "state %u fs %u DAC %08x",
+          engine_sp.state, engine_sp.fs, (unsigned)tx_ch(5, 0));
+
+    printf("USB mute: USB play silent and flushed, record zeros, the digital input plays\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++) { sp_s[f][0] = s24(0x100000); sp_s[f][1] = s24(0x100000); }
     engine_params.in_gain[IN_SPDIF] = 1.0f;
@@ -356,7 +470,7 @@ static void test_spdif(void) {
         spsc_read(&usb_rec_ring, rec, BLOCK_FRAMES * 2);
     }
     CHECK(rec[0] == 0 && rec[1] == 0, "rec %08x %08x", (unsigned)rec[0], (unsigned)rec[1]);
-    CHECK(tx_ch(5, 0) == s24(0x100000), "DAC L %08x (S/PDIF only)", (unsigned)tx_ch(5, 0));
+    CHECK(tx_ch(5, 0) == s24(0x100000), "DAC L %08x (digital input only)", (unsigned)tx_ch(5, 0));
     CHECK(engine_stats.usb_play_underruns == 0, "underruns %u", engine_stats.usb_play_underruns);
 }
 
@@ -404,7 +518,7 @@ static bool load_bitstream(void) { return load_bitstream_file("ac3_51.spdif"); }
 static float cap[N_OUT][CAP_MAX], cap_rec[2][CAP_MAX];
 static uint32_t cap_n;
 
-// One block: S/PDIF frames from the bitstream (or `pcm` once it has run out,
+// One block: digital input frames from the bitstream (or `pcm` once it has run out,
 // or always if pcm_only), then the decoder thread runs until it has nothing to do.
 static uint32_t q_max;          // largest compressed queue seen (bytes)
 
@@ -629,25 +743,33 @@ static void test_lipsync(void) {
         printf("  SKIPPED: ac3_32k.spdif missing (needs ffmpeg)\n");
     }
 
-    printf("lip-sync: S/PDIF PCM is never delayed\n");
-    reset_params();
-    for (uint32_t f = 0; f < RING_FRAMES; f++) { sp_s[f][0] = 0; sp_s[f][1] = 0; }
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
-    engine_params.sp_delay = 4800u;
-    engine_init();
-    run_blocks_drain(700);
-    int bad = 0;
-    for (uint32_t i = 0; i < 100; i++) {
-        uint32_t b = blk_counter % RING_BLOCKS;
-        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
-            uint32_t n = i * BLOCK_FRAMES + f;
-            sp_s[b * BLOCK_FRAMES + f][0] = s24((int32_t)((n * 2654435761u) >> 12) - 0x80000);
+    printf("lip-sync: digital input PCM is never delayed (only the resampler's fixed latency)\n");
+    int32_t lag[2] = { -1, -1 };
+    for (int pass = 0; pass < 2; pass++) {
+        reset_params();
+        engine_params.in_gain[IN_SPDIF] = 1.0f;
+        engine_params.sp_delay = pass ? 4800u : 0u;
+        engine_init();
+        run_blocks_drain(700);
+        static int32_t sent[1600], got[1600];
+        for (uint32_t i = 0; i < 100; i++) {
+            uint32_t b = blk_counter % RING_BLOCKS;
+            for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+                uint32_t n = i * BLOCK_FRAMES + f;
+                sent[n] = sp_s[b * BLOCK_FRAMES + f][0] = s24((int32_t)((n * 2654435761u) >> 12) - 0x80000);
+            }
+            run_blocks_drain(1);
+            for (uint32_t f = 0; f < BLOCK_FRAMES; f++) got[i * BLOCK_FRAMES + f] = tx_out(b * BLOCK_FRAMES + f, OUT_FL);
         }
-        run_blocks_drain(1);
-        for (uint32_t f = 0; f < BLOCK_FRAMES; f++)
-            if (tx_out(b * BLOCK_FRAMES + f, OUT_FL) != sp_s[b * BLOCK_FRAMES + f][0]) bad++;
+        for (uint32_t L = 0; L < 200 && lag[pass] < 0; L++) {
+            int ok = 1;
+            for (uint32_t n = 400; n < 1600 && ok; n++) ok = got[n] == sent[n - L];
+            if (ok) lag[pass] = (int32_t)L;
+        }
     }
-    CHECK(bad == 0, "%d S/PDIF PCM samples delayed or changed", bad);
+    printf("  latency %d frames without lip-sync delay, %d with 100 ms\n", lag[0], lag[1]);
+    CHECK(lag[0] >= 0 && lag[0] == lag[1] && lag[0] <= (int32_t)SP_TARGET_FRAMES + 2 * (int32_t)BLOCK_FRAMES,
+          "latency %d / %d frames", lag[0], lag[1]);
 }
 
 static void test_out_delay(void) {
@@ -681,6 +803,7 @@ static void test_out_delay(void) {
 int main(void) {
     srand(1);
     ac3_tables_init();
+    asrc_init();
     test_bit_transpose();
     test_unity_passthrough();
     test_sum_and_gain();

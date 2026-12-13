@@ -24,10 +24,12 @@ typedef struct {
     bool ble;
     const char *wifi;        // "connected", "connecting", "off", ...
     char ip[20];
-    // S/PDIF receiver and clock master
-    bool spdif_locked;       // the DIR9001 reports lock
-    bool spdif_master;       // its clocks are in use (the S/PDIF input plays)
-    uint32_t fs;             // running sample rate, Hz
+    // Digital input (ARC / optical)
+    bool spdif_signal;       // an input has a signal (playing, or measuring its rate)
+    bool spdif_on;           // it plays (through the resampler)
+    const char *spdif_src;   // "ARC", "optical" or "none"
+    uint32_t spdif_fs;       // its sample rate, Hz (0 = not yet known)
+    uint32_t fs;             // the mixer's sample rate, Hz (48 kHz)
     char spdif_fmt[24];      // "PCM", "Dolby 3/2.1", "unsupported", "" (control_spdif_desc)
     bool usb_ok;             // USB audio runs (clocks at 44.1 or 48 kHz)
     bool usb_resampling;     // ... resampled: the computer chose the other rate

@@ -1,8 +1,9 @@
-// Core-1 audio engine: I2S ring + USB ring -> 5.1 mix -> 3 DAC rings + USB ring,
-// plus the Dolby Digital (AC-3) decoder for the S/PDIF input.
+// Core-1 audio engine: I2S ring + digital input + USB ring -> 5.1 mix -> 3 DAC
+// rings + USB ring, plus the Dolby Digital (AC-3) decoder for the digital input.
 //
-// Input IN_SPDIF (first) is the DIR9001, IN_ADC0.. the PCM1808s and IN_USB (last)
-// USB playback: all stereo. Each input has a gain (incl. mute); the stereo inputs are
+// Input IN_SPDIF (first) is the digital input (ARC or optical, whichever
+// spdif.c selects: decoded here and resampled to 48 kHz), IN_ADC0.. the
+// PCM1808s and IN_USB (last) USB playback: all stereo. Each input has a gain (incl. mute); the stereo inputs are
 // summed into the front pair. A Dolby Digital stream on S/PDIF is decoded to
 // 5.1 and feeds all six outputs through the S/PDIF input's gain. The master
 // gain and each output's trim are applied, then the output limit; USB record
@@ -26,6 +27,8 @@ typedef struct {
     float out_trim[N_OUT];            // per-output trim (speaker level), linear
     float out_ceil;                   // DAC ceiling, linear; 0 = none (full scale)
     uint8_t usb_mute;                 // USB can't follow the clocks: USB play is silent, record zeros
+    uint8_t sp_src;                   // digital input to play: 0 none, 1 + SP_OPT / SP_ARC (spdif.c)
+    uint8_t sp_gen;                   // changed by core 0 when it retunes that receiver: start over
     uint8_t ac3_drc;                  // apply the stream's dynamic range control
     uint32_t sp_delay;                // lip-sync delay for Dolby Digital from S/PDIF, frames (<= LIPSYNC_MAX_FRAMES)
     uint16_t out_delay[N_OUT];        // per-output delay, frames (< OUT_DELAY_FRAMES)
@@ -64,7 +67,23 @@ typedef struct {
     uint32_t max_cycles;          // worst decode time of one syncframe (cycles)
 } engine_ac3_t;
 
+// Digital input, written by core 1.
+typedef enum { SPE_OFF, SPE_ACQUIRE, SPE_RUN } sp_engine_state_t;
+typedef struct {
+    uint8_t state;                // sp_engine_state_t
+    uint8_t src;                  // engine_params.sp_src it is working on
+    uint8_t decimate;             // 88.2/96 kHz: halved before the resampler
+    uint32_t fs;                  // source rate (Hz, a standard rate when within 0.5 %), 0 until measured
+    float ppm;                    // resampler's correction to the nominal ratio
+    uint32_t frames;              // frames decoded
+    uint32_t parity_errors, sync_losses;
+    uint32_t restarts;            // buffer ran dry or over: measured again
+    uint32_t words[N_SPDIF];      // receiver words seen per input (4 per frame), free-running
+    uint32_t blocks;              // engine blocks when words[] were read (the rate's time base)
+} engine_sp_t;
+
 extern volatile engine_params_t engine_params;
+extern volatile engine_sp_t engine_sp;
 extern volatile engine_meters_t engine_meters;
 extern volatile engine_stats_t engine_stats;
 extern volatile engine_ac3_t engine_ac3;

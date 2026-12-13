@@ -1,26 +1,27 @@
 // Board-level configuration for the riban AV Amp.
 //
 // A mixer with 5.1 outputs: 4 stereo analogue inputs (4 x PCM1808), USB playback
-// (input 5) and S/PDIF (input 6, from a DIR9001 receiver module, optical or
-// coax; PCM, or Dolby Digital decoded to 5.1 in firmware) mixed to six outputs on
+// and a digital input (HDMI ARC from the TV, or S/PDIF from an optical
+// receiver, decoded by the Pico; PCM, or Dolby Digital decoded to 5.1 in
+// firmware) mixed to six outputs on
 // three PCM5102A DACs: front L/R (line out and the speaker amplifier), centre/LFE
 // and surround L/R. The stereo inputs feed the front pair; a Dolby Digital
 // stream feeds all six. USB record carries a stereo downmix.
 //
-// Clocks: a 74LVC157 (U5) chooses the clock master for every converter and the
-// Pico's own I2S machines:
-//   - the Pico: clk_sys 153.6 MHz = 3200 fs, PIO2 makes SCKI 256 fs, BCK 64 fs
-//     and LRCK at 48 kHz (used when there is no S/PDIF signal), or
-//   - the DIR9001, while it is locked to an S/PDIF signal: its SCKO (256 fs),
-//     BCKO and LRCKO, at the source's rate (32-96 kHz). Its data is then
-//     synchronous with everything else, so no sample-rate conversion is needed.
-// The Pico reads BCK/LRCK back from the mux outputs (GP2/GP3), so its receive
-// and transmit machines follow whichever master is selected. All PCM1808s are
-// slaves; the PCM5102A runs from BCK (its own PLL).
+// Clocks: the Pico is the only clock master. clk_sys 153.6 MHz = 3200 fs; PIO2
+// makes SCKI 256 fs, BCK 64 fs and LRCK at 48 kHz for every converter, and the
+// Pico's own receive and transmit machines follow its BCK/LRCK pins. All
+// PCM1808s are slaves; the PCM5102A runs from BCK (its own PLL).
+//
+// Digital inputs: two lines, each followed by a PIO state machine that
+// recovers the biphase-mark signal (i2s_programs.h): HDMI ARC (pin 14, through
+// a small receiver) and an optical (TOSLINK) receiver. The one with a signal
+// plays, ARC first. Its frames are decoded in firmware (spdif_rx.h) and
+// converted to 48 kHz by an adaptive resampler (asrc.h) that follows the
+// source's clock.
 //
 // HDMI: CEC makes the mixer the TV's Audio System (the TV remote sets the
-// master level). ARC (HDMI pin 14) is brought out on an RCA socket, to be
-// patched into the DIR9001's coax input when the TV's sound is wanted.
+// master level) and asks the TV to start ARC.
 #pragma once
 
 // ---------------------------------------------------------------------------
@@ -29,7 +30,6 @@
 #define AUDIO_FS                48000u   // rate of the Pico's own clocks and of USB audio (Hz)
 #define AUDIO_SYS_CLK_HZ        (AUDIO_FS * 3200u)   // clk_sys 153.6 MHz: set in CMakeLists.txt
 #define SCKI_FS                 256u     // PCM1808 system clock = 256 fs = 12.288 MHz
-#define ADC_STARTUP_MS          250u     // PCM1808 start-up after SCKI starts (~190 ms) plus margin
 #define I2S_SLOTS               2u       // stereo per data line
 #define I2S_SLOT_BITS           32u      // 64 BCK per frame
 #define I2S_FRAME_BITS          (I2S_SLOTS * I2S_SLOT_BITS)
@@ -49,8 +49,8 @@
 #if AMP_ADCS < 0 || AMP_ADCS > 4
 #error "AMP_ADCS must be 0-4"
 #endif
-// Inputs, in order: 1 S/PDIF, 2..N_ADC+1 the ADCs, then USB.
-#define IN_SPDIF                0u                  // input 1: S/PDIF (DIR9001)
+// Inputs, in order: 1 digital (ARC or optical), 2..N_ADC+1 the ADCs, then USB.
+#define IN_SPDIF                0u                  // input 1: digital (ARC or optical S/PDIF)
 #define IN_ADC0                 1u                  // inputs 2..: Line 1..N_ADC
 #define IN_USB                  (N_ADC + 1u)        // last input: USB playback
 #define N_IN                    (N_ADC + 2u)        // stereo mixer inputs
@@ -64,8 +64,8 @@
 
 // ---------------------------------------------------------------------------
 // USB audio (Full Speed UAC2): stereo or off each way, 16- or 24-bit, at
-// 44.1 or 48 kHz (the computer chooses). When the mixer's clocks run at the
-// other rate, a fixed 147:160 resampler bridges the two (usb_audio.c).
+// 44.1 or 48 kHz (the computer chooses). At 44.1 kHz a fixed 147:160
+// resampler bridges it to the mixer's 48 kHz (usb_audio.c).
 // ---------------------------------------------------------------------------
 #define USB_FS_44K              44100u
 #define USB_REC_MAX             2u       // device -> computer (the mix)
@@ -99,28 +99,27 @@
 // ---------------------------------------------------------------------------
 #define PIN_ENC_A               0u       // front panel EC11 encoder A (10k pull-up, 10 nF)
 #define PIN_ENC_B               1u       // front panel EC11 encoder B
-#define PIN_BCK                 2u       // BCK in, from the clock mux U5 (PWM1 A)
-#define PIN_LRCK                3u       // LRCK in, from U5 (low = left channel; PWM1 B counts it: fs)
 #define PIN_ADC_BASE            4u       // ADC data line n on GP4+n (GP4..GP7; consecutive)
 #define PIN_DAC                 8u       // DAC 1 data (front L/R; DIN of the first PCM5102A)
 #define PIN_DAC2                17u      // DAC 2 data (centre / LFE)
-#define PIN_DAC3                12u      // DAC 3 data (surround L/R). Also sampled as bit 2 of the
-                                         // S/PDIF machine's nibbles (ignored there)
-#define PIN_SCKI                9u       // the Pico's SCKI out, 12.288 MHz (PIO2) -> U5 1A
-#define PIN_SPDIF_DATA          10u      // DIR9001 DATA (I2S). Read by a second receive machine
-                                         // with `in pins, 4`: GP11-GP13 fill its unused bits
+#define PIN_DAC3                12u      // DAC 3 data (surround L/R)
+#define PIN_SCKI                9u       // SCKI out, 12.288 MHz (PIO2) -> U2 A1-A4
+#define PIN_SPDIF_OPT           10u      // optical (TOSLINK) receiver output, 3.3 V logic
 #define PIN_CEC                 11u      // HDMI CEC (pin 13) via R27; open drain, R26 27k pull-up via D5
-#define PIN_DIR_ERROR           13u      // DIR9001 ERROR: high = not locked to an S/PDIF signal
-#define PIN_BCK_OUT             14u      // the Pico's BCK out (PIO2 side-set bit 0) -> U5 2A
-#define PIN_LRCK_OUT            15u      // the Pico's LRCK out (side-set bit 1) -> U5 3A; must be PIN_BCK_OUT + 1
-#define PIN_CLK_SEL             16u      // U5 S: low = the Pico's clocks, high = the DIR9001's
+#define PIN_ARC                 13u      // HDMI ARC (pin 14) through its receiver (U5), 3.3 V logic
+#define PIN_BCK_OUT             14u      // BCK out (PIO2 side-set bit 0) -> U2, U3
+#define PIN_LRCK_OUT            15u      // LRCK out (side-set bit 1) -> U3; must be PIN_BCK_OUT + 1
+// The receive and transmit machines follow the clock pins themselves (their
+// input side): LRCK's input is inverted for them (gpio inover), not its output.
+#define PIN_BCK                 PIN_BCK_OUT
+#define PIN_LRCK                PIN_LRCK_OUT
 #define PIN_DDC_SDA             18u      // I2C1 SDA -> level shifter M8 -> HDMI pin 16 (EDID)
 #define PIN_DDC_SCL             19u      // I2C1 SCL -> level shifter M8 -> HDMI pin 15
-// No GPIO is free. HDMI hot plug (pin 19) is not wired: the TV is detected by
-// polling its EDID over DDC (hdmi.c).
-// TODO: if a future change frees a GPIO, reinstate hot plug on it (HDMI pin 19
-// through a 15k/22k divider; hdmi.c had a debounced hpd_poll), keeping the DDC
-// probe only as a fallback. See DESIGN.md section 8.
+// GP2, GP3 and GP16 are free. HDMI hot plug (pin 19) is not wired: the TV is
+// detected by polling its EDID over DDC (hdmi.c).
+// TODO: reinstate hot plug on a free GPIO (HDMI pin 19 through a 15k/22k
+// divider; hdmi.c had a debounced hpd_poll), keeping the DDC probe only as a
+// fallback. See DESIGN.md section 8.
 #define PIN_IR                  20u      // IR receiver output (active low)
 #define PIN_LCD_BL              21u      // display backlight PWM, via PNP Q1 (low = on)
 #define PIN_LCD_DC              22u      // ST7789 data/command
@@ -153,11 +152,20 @@
 #define DDC_POLL_MS             2000u    // probe the EDID address this often to detect the TV
 
 // ---------------------------------------------------------------------------
-// S/PDIF clock master
+// Digital inputs (ARC, optical): receivers, decoding and rate conversion
 // ---------------------------------------------------------------------------
-#define SPDIF_LOCK_MS           300u     // DIR9001 locked this long before taking over the clocks
-#define CLK_SWITCH_MUTE_MS      30u      // fade the output before switching clocks
-#define CLK_SETTLE_MS           300u     // after a switch: PCM1808 restart (~190 ms) and DIR PLL
+#define N_SPDIF                 2u       // receivers: 0 = optical, 1 = ARC
+#define SP_OPT                  0u
+#define SP_ARC                  1u
+#define SP_RING_WORDS           512u     // raw receiver words per input (4 per frame: 2.7 ms at 48 kHz)
+#define SP_RING_BYTES           (SP_RING_WORDS * 4u)     // 2048, power of two
+#define SP_RING_BITS            11u
+#define SP_FIFO_FRAMES          256u     // decoded stereo frames waiting for the resampler (power of two)
+#define SP_TARGET_FRAMES        40.0f    // fill the resampler holds: 16 for its filter + margin (0.8 ms)
+#define SP_ACQ_BLOCKS           150u     // 50 ms of good frames to measure the rate before playing
+#define SP_POLL_MS              20u      // input manager: check each receiver this often
+#define SP_PRESENT_POLLS        3u       // good checks in a row before an input counts as there
+#define SP_ABSENT_POLLS         5u       // bad checks in a row before it is gone (100 ms)
 
 // ---------------------------------------------------------------------------
 // Device identity
@@ -175,12 +183,12 @@
 #define SETTINGS_FLASH_OFFSET   (PICO_FLASH_SIZE_BYTES - 3u * 4096u)
 
 // ---------------------------------------------------------------------------
-// Dolby Digital (AC-3) from S/PDIF: decoded on core 1 between engine interrupts
+// Dolby Digital (AC-3) from the digital input: decoded on core 1 between engine interrupts
 // ---------------------------------------------------------------------------
 #define AC3_RING_FRAMES         2048u    // decoded 5.1 frames buffered for the engine (power of two)
 #define AC3_START_FRAMES        1536u    // one syncframe decoded before playing starts
 #define AC3_PAD_FRAMES          256u     // then this much silence first: margin for decode jitter
-// Lip-sync delay, Dolby Digital from S/PDIF only (PCM is never delayed). The
+// Lip-sync delay, Dolby Digital from the digital input only (PCM is never delayed). The
 // decoded output starts that much later while the syncframes wait, still
 // compressed, in the queue. Worst case 640 kbit/s at 32 kHz (3840-byte frames):
 // 250 ms + the decoded ring's 2048 frames + the 256-frame cushion is 9 frames,

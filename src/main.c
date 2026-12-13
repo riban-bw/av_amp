@@ -1,9 +1,8 @@
 // riban AV Amp: boot sequence and core-0 super-loop.
 //
 // Boot order puts audio first: GPIO safe states -> settings -> converters ->
-// I2S + core-1 engine (audio running, on the Pico's clocks) -> ADC scan -> wireless
-// -> USB -> IR/HDMI/console -> front panel. The S/PDIF receiver may take over the
-// clocks only after the ADC scan.
+// I2S + core-1 engine (audio running, on the Pico's clocks) -> wireless
+// -> USB -> IR/HDMI/digital inputs/console -> front panel.
 
 #include <stdio.h>
 #include <string.h>
@@ -30,10 +29,10 @@
 #include "spdif.h"
 
 static void gpio_safe_states(void) {
-    // The Pico's clock outputs low until PIO2 takes them (the mux inputs must not
-    // float), and the mux on the Pico's side. GP2/GP3 are the mux outputs: inputs.
-    const uint pins[4] = { PIN_SCKI, PIN_BCK_OUT, PIN_LRCK_OUT, PIN_CLK_SEL };
-    for (int i = 0; i < 4; i++) {
+    // The clock outputs low until PIO2 takes them (the converters' clock
+    // inputs must not float).
+    const uint pins[3] = { PIN_SCKI, PIN_BCK_OUT, PIN_LRCK_OUT };
+    for (int i = 0; i < 3; i++) {
         gpio_init(pins[i]);
         gpio_set_dir(pins[i], GPIO_OUT);
         gpio_put(pins[i], 0);
@@ -59,11 +58,6 @@ int main(void) {
 
     printf("\n%s: audio engine started %lu us after boot, settings %s\n", DEVICE_NAME,
            (unsigned long)audio_up_us, loaded ? "loaded" : "defaults");
-    // The PCM1808s start when SCKI starts and need 1024 SCKI + 8960/fs (~190 ms)
-    // before their data is valid, so the ADC board scan runs from the main loop
-    // once that has passed. Until then every ADC input is assumed fitted.
-    absolute_time_t adcs_ready_at = make_timeout_time_ms(ADC_STARTUP_MS);
-    bool adcs_ready = false;     // the ADCs have started: the DIR9001 may take over the clocks
 
 #if AMP_WIRELESS
     // Wireless chip start-up takes ~1 s; audio is already running.
@@ -99,10 +93,9 @@ int main(void) {
             net_task();
         }
 #endif
-        if (!adcs_ready && time_reached(adcs_ready_at)) adcs_ready = true;
         ir_task();
         hdmi_task();
-        if (adcs_ready) spdif_task();
+        spdif_task();
         console_task();
         control_task();
         settings_task();

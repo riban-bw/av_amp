@@ -2,7 +2,7 @@
 SDK ?= $(HOME)/.pico-sdk/sdk/2.2.0
 CFLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -I host -I ../src
 all: run
-ENGINE_DEPS = ../src/audio_engine.c ../src/audio_engine.h ../src/spsc.h ../src/board_config.h ../src/i2s_pack.h \
+ENGINE_DEPS = ../src/asrc.c ../src/asrc.h ../src/spdif_rx.h spdif_enc.h ../src/audio_engine.c ../src/audio_engine.h ../src/spsc.h ../src/board_config.h ../src/i2s_pack.h \
 	../src/iec61937.h ../src/ac3.c ../src/ac3.h ../src/ac3_tables.inc
 # -fno-tree-vectorize: host gcc 12 crashes vectorising the AC-3 decoder.
 test_engine: test_engine.c $(ENGINE_DEPS) ac3_51.spdif ac3_32k.spdif
@@ -24,6 +24,10 @@ ac3_32k.spdif:
 	  -f lavfi -i sine=f=500:d=1.5 -f lavfi -i sine=f=700:d=1.5 -f lavfi -i sine=f=1000:d=1.5 \
 	  -f lavfi -i sine=f=60:d=1.5 -f lavfi -i sine=f=1500:d=1.5 -f lavfi -i sine=f=2100:d=1.5 \
 	  -filter_complex "join=inputs=6:channel_layout=5.1(side):map=0.0-FL|1.0-FR|2.0-FC|3.0-LFE|4.0-SL|5.0-SR" -ar 32000 -c:a ac3 -b:a 640k -f spdif $@
+test_spdif: test_spdif.c spdif_enc.h ../src/spdif_rx.h
+	$(CC) $(CFLAGS) -o $@ test_spdif.c -lm
+test_asrc: test_asrc.c ../src/asrc.c ../src/asrc.h
+	$(CC) $(CFLAGS) -o $@ test_asrc.c ../src/asrc.c -lm
 pio_dump: pio_dump.c ../src/i2s_programs.c ../src/i2s_programs.h
 	$(CC) $(CFLAGS) -I $(SDK)/src/rp2_common/hardware_pio/include -o $@ pio_dump.c ../src/i2s_programs.c
 test_usb_desc: test_usb_desc.c ../src/usb_descriptors.c ../src/usb_descriptors.h ../src/board_config.h
@@ -33,8 +37,10 @@ test_panel: test_panel.c ../src/panel_input.h
 test_cec: test_cec.c ../src/cec_bus.c ../src/cec_bus.h ../src/cec.c ../src/cec.h
 	$(CC) $(CFLAGS) -o $@ test_cec.c ../src/cec_bus.c ../src/cec.c
 
-run: test_engine test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec
+run: test_engine test_spdif test_asrc test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec
 	./test_engine
+	./test_spdif
+	./test_asrc
 	./test_ac3
 	./test_resample
 	@if command -v ffmpeg >/dev/null; then python3 ac3_ref.py; else echo "ac3_ref.py skipped (no ffmpeg)"; fi
@@ -43,5 +49,5 @@ run: test_engine test_ac3 test_resample pio_dump test_usb_desc test_panel test_c
 	./test_usb_desc
 	python3 pio_sim.py
 clean:
-	rm -f test_engine test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec ac3_51.spdif ac3_32k.spdif
+	rm -f test_engine test_spdif test_asrc test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec ac3_51.spdif ac3_32k.spdif
 .PHONY: all run clean

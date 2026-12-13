@@ -1,16 +1,16 @@
 Group,Reference,Qty,Description,Example part,Notes
 Modules,A1,1,"Raspberry Pi Pico 2 W, or Pico 2 without wireless",Raspberry Pi Pico 2 W / Pico 2,"Plugs into two 1×20 sockets on the main board. A plain Pico 2 needs the pico2 firmware build and has no WiFi, Bluetooth or web page"
-Modules,M1–M4,4,PCM1808 stereo ADC module,"PCM1808 breakout (6-pin data, 6-pin config, 3-pin audio)","All slaves (MD1 = MD0 = GND): SCKI, BCK and LRCK come through U5 from the Pico or M7"
+Modules,M1–M4,4,PCM1808 stereo ADC module,"PCM1808 breakout (6-pin data, 6-pin config, 3-pin audio)","All slaves (MD1 = MD0 = GND): SCKI, BCK and LRCK come from the Pico through U2, U3"
 Modules,"M5, M10, M11",3,PCM5102A stereo DAC module,"PCM5102A breakout (6-pin data, 6-pin config, 3-pin audio)","M5 front L/R, M10 centre/LFE, M11 surround L/R; each also feeds an amplifier. Clear any solder bridge that fixes FMT, XSMT, DEMP or FLT"
 Modules,"A2, A3, A4",3,"TPA3116D2 stereo class-D amplifier module, 2 × 50 W, 12–24 V, with a CS (shutdown) pin","TPA3116D2 board, pins In-L, GND, In-R, SPL−, SPL+, SPR−, SPR+, VCC, GND, CS","A2 front, A3 centre (left) and LFE (right), A4 surround. Each fed from its DAC's output sockets, in parallel with the line output. Set the gain to 20 dB if there is a jumper"
 Modules,PS2,1,"Buck converter module, adjustable, 3 A",LM2596 adjustable module,24 V → 5.15 V for the main board and modules; set the voltage before connecting
 Modules,M6,1,"2.4 in 320 × 240 TFT (ST7789, SPI) with EC11 rotary encoder and key","2.4 in TFT + EC11 combination module, 12-pin 0.1 in header","Front panel: GND, VCC, SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, BACK"
-Modules,M7,1,"S/PDIF receiver module, DIR9001, optical and coax inputs, I²S output with SCKO, BCKO, LRCKO, DATA and ERROR",DIR9001 'SPDIF to I2S' receiver board (TOSLINK + RCA),"Input 6 and, while locked, the clock master. Set SCKO to 256 fs and the format to 24-bit I²S (PSCK and FMT straps). 3.3 V logic. Its sockets face the rear panel"
+Modules,M7,1,"Optical (TOSLINK) receiver, 3.3 V supply and output, ≥ 15 Mbit/s",e.g. Everlight PLR135 or Toshiba TORX series: check the datasheet for a 3.3 V part,Optical S/PDIF in (input 1 when ARC is silent). Panel-mounted on the rear. Its pulse-width distortion sets the highest usable rate: ±25 ns is fine to 48 kHz; 88.2/96 kHz needs ±8 ns (sheet 7)
 Modules,M8,1,"I²C level shifter, 2 channels or more, BSS138",4-channel BSS138 bidirectional level-shifter module,"HDMI DDC: HV side to +5V_HDMI, LV side to 3V3_A"
 Modules,M9,1,"HDMI type A socket breakout, pins to 0.1 in header or screw terminals",HDMI female breakout board (19 pins),"Rear panel. Only pins 2, 5, 8, 11, 13–19 and the shell are used"
 Main board: ICs,U1,1,"3.3 V LDO regulator, 800 mA, TO-220",ST LD1117V33,"3V3_A for converters, buffers, display"
 Main board: ICs,"U2, U3",2,"Octal bus transceiver, 74LVC245A, DIP-20",TI SN74LVC245AN,"Clock distribution (all 16 channels); DIR (pin 1) to 3V3_A, OE (pin 19) to GND"
-Main board: ICs,U5,1,"Quad 2:1 multiplexer, 74AC157 or 74LVC157A, DIP-16",TI CD74AC157E (DIP) or SN74LVC157A on a SOIC adapter,"Clock master select: A = Pico, B = M7, S from GP16. Must pass 24.576 MHz (96 kHz sources): not 74HC"
+Main board: ICs,U5,1,"Hex unbuffered inverter, 74HCU04, DIP-14",TI SN74HCU04N (or SN74LVC1GU04 ×2 on adapters),"ARC receiver: the first gate, biased by R36, amplifies HDMI pin 14's ≈ 0.5 V signal; the second squares it for GP13. Unbuffered (U) part: a buffered 74HC04 does not bias linearly"
 Main board: ICs,Q1,1,"PNP transistor, 200 mA, TO-92",2N3906,"Backlight switch, PWM from GP21"
 Main board: ICs,D1,1,"Schottky diode, 1 A",1N5819,"+5V → Pico VSYS, so USB and the supply can both be connected"
 Main board: ICs,D2,1,Small-signal diode,1N4148,Discharges C17 at power-off so the DACs mute before the supply falls
@@ -54,19 +54,21 @@ Main board: passives,L1,1,"Inductor 22 µH, 2 A, radial",,Filters PS2's switchin
 Main board: passives,R26,1,"Resistor 27 kΩ, 1/4 W",,CEC pull-up (the CEC specification value)
 Main board: passives,R27,1,"Resistor 100 Ω, 1/4 W",,CEC series
 Main board: passives,"R28, R29",2,"Resistor 2.2 kΩ, 1/4 W",,DDC pull-ups to +5V_HDMI
-Main board: passives,R35–R38,4,"Resistor 33 Ω, 1/4 W",,"Series termination on M7's SCKO, BCKO, LRCKO and DATA"
-Main board: passives,R39,1,"Resistor 100 kΩ, 1/4 W",,GP16 pull-down: U5 passes the Pico's clocks until the firmware runs
-Main board: passives,C22,1,"Capacitor 100 nF, ceramic",,U5 decoupling
-Main board: passives,C23,1,"Capacitor 100 nF, ceramic (C0G or X7R)",,ARC coupling to the ARC OUT socket
+Main board: passives,R35,1,"Resistor 75 Ω, 1/4 W",,ARC termination at J19.2
+Main board: passives,R36,1,"Resistor 100 kΩ, 1/4 W",,U5 first gate feedback: biases it at mid-supply
+Main board: passives,"R37, R38",2,"Resistor 33 Ω, 1/4 W",,"Series on the ARC receiver's and M7's outputs to GP13, GP10"
+Main board: passives,"C22, C24",2,"Capacitor 100 nF, ceramic",,U5 decoupling; M7 supply filter at J18
+Main board: passives,C23,1,"Capacitor 100 nF, ceramic (C0G or X7R)",,ARC coupling into U5
+Main board: passives,L2,1,"Inductor 47 µH, small radial",,M7 supply filter (as optical receiver datasheets recommend)
 Main board: connectors,"J1–J10, J21–J24",14,"JST XH 6-pin header, vertical",JST B6B-XH-A,"J1–J4 ADC data, J5–J8 ADC config, J9/J10 DAC 1 data/config, J21/J22 DAC 2, J23/J24 DAC 3"
 Main board: connectors,J11,1,"Screw terminal 2-way, 5.08 mm, 15 A",,24 V in (up to ≈ 9 A)
 Main board: connectors,"J15, J25, J26",3,"Screw terminal 2-way, 5.08 mm, 10 A",,"Power to amplifiers A2, A3, A4"
 Main board: connectors,J16,1,"JST XH 4-pin header, vertical",JST B4B-XH-A,Amplifier enable (CS) to A2–A4
 Main board: connectors,J12,1,"JST XH 3-pin header, vertical",JST B3B-XH-A,IR receiver
 Main board: connectors,J14,1,"JST XH 12-pin header, vertical",JST B12B-XH-A,Front-panel display and encoder
-Main board: connectors,"J18, J19",2,"JST XH 8-pin header, vertical",JST B8B-XH-A,S/PDIF receiver M7; HDMI (to M9)
-Main board: connectors,J20,1,"JST XH 2-pin header, vertical",JST B2B-XH-A,ARC out
-Main board: connectors,,1,IC socket DIP-16,,For U5
+Main board: connectors,J19,1,"JST XH 8-pin header, vertical",JST B8B-XH-A,HDMI (to M9)
+Main board: connectors,J18,1,"JST XH 3-pin header, vertical",JST B3B-XH-A,Optical receiver M7
+Main board: connectors,,1,IC socket DIP-14,,For U5
 Main board: connectors,,2,"Female header 1×20, 0.1 in",,Pico socket
 Main board: connectors,,2,IC socket DIP-20,,"For U2, U3"
 Main board: connectors,,1,"Prototype board, plated through, 100 × 160 mm or larger",,Or a custom PCB
@@ -75,10 +77,8 @@ On the modules,P4,1,"JST XH 12-pin header, vertical",JST B12B-XH-A,"On M6 in pla
 On the modules,P3,7,"JST XH 3-pin header, vertical",JST B3B-XH-A,"One per module, audio header"
 Cables and panel,"W1–W10, W25–W28",14,"JST XH 6-way cable, housings both ends, same side (pin 1 to pin 1), 20 cm",,Data and config cables (W25–W28: DACs 2 and 3)
 Cables and panel,"W11–W13, W15, W22, W29, W30",7,"JST XH 3-way lead, one housing, 20 cm",,"Audio: wired to RCA sockets (In 1–4, front, centre/LFE, surround)"
-Cables and panel,W14,1,"JST XH 8-way lead, housing one end, 15 cm or less",,J18 to M7's header (pin names on sheet 7). Keep it short: it carries the clocks when M7 is master
+Cables and panel,W14,1,"JST XH 3-way lead, housing one end, 20 cm",,J18 to the optical receiver M7 (pins on sheet 7)
 Cables and panel,W23,1,"JST XH 8-way lead, housing one end, 20 cm",,J19 to the HDMI breakout M9. Twist pin 2 (ARC) with pin 5 (GND)
-Cables and panel,W24,1,"Screened lead, JST XH 2-way housing, 20 cm",,"J20 to the ARC OUT RCA socket: core to the tip, screen to the sleeve"
-Cables and panel,,1,"RCA to RCA coax lead (75 Ω digital), 20–30 cm",,"Patch: ARC OUT to M7's coax input, to play the TV's sound"
 Cables and panel,W16,1,"JST XH 3-way lead, one housing, 20 cm",,Wired to the IR receiver
 Cables and panel,W17,1,"2-core lead, 14 AWG (2.5 mm²)",,Power socket J13 to J11; carries up to ≈ 9 A
 Cables and panel,W19,3,"2-core lead, 18 AWG",,"J15, J25, J26 to the VCC and GND pins of A2, A3, A4"
@@ -88,7 +88,6 @@ Cables and panel,,12,"Speaker binding post (6 red, 6 black)",,Wired straight fro
 Cables and panel,W18,1,"JST XH 12-way cable, housings both ends, same side, 20 cm",,Main board J14 to the front-panel module
 Cables and panel,,7,"RCA panel socket, insulated from the panel, white",,"In 1–4 left; outputs front L, centre, surround L"
 Cables and panel,,7,"RCA panel socket, insulated from the panel, red",,"In 1–4 right; outputs front R, LFE, surround R"
-Cables and panel,,1,"RCA panel socket, insulated from the panel, black",,ARC OUT
 Cables and panel,,1,HDMI cable,,To the TV's HDMI input marked ARC (or eARC)
 Cables and panel,J13,1,"Power socket, panel, 4-pin KPPX (power DIN), rated ≥ 10 A",,"Matches PS1's plug: pins 1, 2 GND; 3, 4 +24V (check the supply's label)"
 Cables and panel,IR1,1,"IR receiver, 38 kHz",Vishay TSOP38238,Front panel

@@ -1,7 +1,7 @@
-// I2S capture/playback for 4 ADC lines, the DIR9001's S/PDIF data line and 3 DAC
-// lines (5.1): one PIO state machine and one endless DMA ring each (the four ADC
-// lines share one machine). The clocks come from
-// the mux U5: the Pico's own (PIO2: SCKI 256 fs, BCK 64 fs, LRCK) or the DIR9001's.
+// I2S capture/playback for 4 ADC lines and 3 DAC lines (5.1), and the two
+// digital input receivers (optical, ARC): one PIO state machine and one endless
+// DMA ring each (the four ADC lines share one machine). The Pico makes every
+// clock (PIO2: SCKI 256 fs, BCK 64 fs, LRCK at 48 kHz).
 #pragma once
 
 #include <stdint.h>
@@ -16,16 +16,20 @@
 // in step and i2s_tx_frame_pos() (DAC 1's) applies to all.
 extern uint32_t i2s_rx_ring[RX_RING_WORDS];
 extern uint32_t i2s_tx_ring[N_DAC][TX_RING_WORDS];
-// S/PDIF: same layout as i2s_rx_ring; only line 0 (bit 0 of each nibble) is data.
-// Written in step with i2s_rx_ring (both machines start together).
-extern uint32_t i2s_spdif_ring[RX_RING_WORDS];
+// Digital input receivers (SP_OPT, SP_ARC): one bit per unit interval, 4 words
+// per S/PDIF frame (i2s_programs.h), at the source's own rate.
+extern uint32_t i2s_sp_ring[N_SPDIF][SP_RING_WORDS];
 
 void i2s_init(void);       // configure PIO + DMA (state machines not started; clock pins held low)
 void i2s_start(void);      // start the clocks, then the data machines (each waits for a frame)
-// After a clock-master change: stop the data machines and DMA, rewind the rings
-// and start them together again (the clock change may have torn a frame).
-// The output should be muted: core 1 sees the positions jump.
-void i2s_restart(void);
+
+// Receiver rate settings (each covers its neighbours: spdif.c hunts between them).
+typedef enum { SP_RATE_32K, SP_RATE_44K1, SP_RATE_48K, SP_RATE_88K2, SP_RATE_96K, SP_RATES } sp_rate_t;
+extern const uint32_t sp_rate_hz[SP_RATES];
+// Set a receiver's rate (restarts its machine; its ring carries on).
+void i2s_sp_set_rate(uint32_t n, sp_rate_t r);
+// A receiver's DMA write position in words (0 .. SP_RING_WORDS-1). RAM-resident.
+uint32_t i2s_sp_word_pos(uint32_t n);
 
 // Current DMA positions in frames (0 .. RING_FRAMES-1). RAM-resident.
 uint32_t i2s_rx_frame_pos(void);

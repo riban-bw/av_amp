@@ -11,3 +11,5 @@ test/test_resample
 test/ac3_51.spdif
 __pycache__/
 *.pyc
+test/test_spdif
+test/test_asrc

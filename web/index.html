@@ -56,7 +56,7 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
     <div id="master"></div>
     <div id="trims"></div>
     <h2>Delay</h2>
-    <p class="db">Lip-sync delays Dolby Digital from the S/PDIF input (TV, player) to match the picture; PCM is not delayed. Speaker delays line up
+    <p class="db">Lip-sync delays Dolby Digital from the digital input (TV, player) to match the picture; PCM is not delayed. Speaker delays line up
       speakers at different distances: about 1 ms per 34 cm closer than the farthest one.</p>
     <div id="delays"></div>
     <h2>Inputs (stereo)</h2>
@@ -69,10 +69,10 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
       <label>Password</label><input type="password" id="pass">
       <p><button class="t" id="wifi-save">Connect</button> <span id="wifi-msg" class="db"></span></p>
     </div>
-    <div class="card"><b>S/PDIF input and TV (HDMI)</b>
-      <p class="db">The DIR9001 receiver (optical or coax) is input 1. While it has a signal its clocks run the whole
-        amplifier at the source's rate; USB audio is resampled at 44.1 or 48 kHz and pauses at other rates. For the TV's sound, patch the
-        ARC socket into the receiver's coax input.</p>
+    <div class="card"><b>Digital input and TV (HDMI)</b>
+      <p class="db">Input 1 is the digital input: the TV's sound over HDMI ARC, or an optical S/PDIF source. Whichever has
+        a signal plays, ARC first. Any rate from 32 to 96 kHz, PCM or Dolby Digital, is converted to the amplifier's
+        48 kHz, so the other inputs and USB never pause.</p>
       <pre id="spdif"></pre>
       <label>HDMI control (CEC): the TV remote's volume and mute keys set the master level</label>
       <select id="cec"><option value="on">on</option><option value="off">off</option></select>
@@ -197,7 +197,7 @@ function buildMaster(){
     tb.append(el("div",{class:"row"},[el("span",{class:"name"},"Trim "+labels[c]),
       el("div",{class:"fader"},[r,el("div",{class:"meter"},el("i",{id:"mo"+c}))]),db,el("span"),opts]));
   });
-  // Delays: lip-sync for Dolby Digital on S/PDIF, then one per output.
+  // Delays: lip-sync for Dolby Digital on the digital input, then one per output.
   const dl=$("#delays");dl.textContent="";
   const drow=(label,v,max,step,dp,key,c)=>{
     const val=el("span",{class:"db"},v.toFixed(dp)+" ms");
@@ -219,12 +219,12 @@ function buildInputs(){
     const sp=S.spdif;
     if(c.spdif&&sp){
       const a=S.ac3,dd=a&&a.format==="ac3",bad=a&&a.format==="other";
-      opts.append(el("span",{class:"tag"+(sp.master?" ok":"")},
-        sp.master?("S/PDIF "+(sp.fs/1000)+" kHz"+(dd?" · Dolby Digital "+a.mode+" → all six outputs":bad?" · unsupported format":"")):(sp.locked?"S/PDIF locking…":"S/PDIF: no signal")));
+      const on=sp.state==="active";
+      opts.append(el("span",{class:"tag"+(on?" ok":"")},
+        on?(sp.src+" "+(sp.fs/1000)+" kHz"+(dd?" · Dolby Digital "+a.mode+" → all six outputs":bad?" · unsupported format":"")):(sp.state==="acquiring"?sp.src+": starting…":"no signal")));
     }
     const u=S.status&&S.status.usb;
-    if(c.usb&&sp&&!sp.usb_ok)opts.append(el("span",{class:"tag"},"paused: S/PDIF is not at 44.1 or 48 kHz"));
-    else if(c.usb&&u&&u.resampling)opts.append(el("span",{class:"tag"},"computer at "+(u.fs/1000)+" kHz: resampled"));
+    if(c.usb&&u&&u.resampling)opts.append(el("span",{class:"tag"},"computer at "+(u.fs/1000)+" kHz: resampled"));
     box.append(el("div",{class:"row"+(c.present||c.spdif?"":" absent")+(S.sel===n?" sel":"")},[
       name,stereo(f,"mi"+i),f.db,toggle("m","M",c.mute,on=>cmd(base+" mute "+(on?"on":"off"))),opts]));
   });
@@ -232,12 +232,12 @@ function buildInputs(){
 async function loadState(){
   try{
     const r=await fetch("/api/state");const s=await r.json();
-    const sig=JSON.stringify([s.in,s.out,s.sel,s.spdif&&[s.spdif.master,s.spdif.locked,s.spdif.fs,s.spdif.usb_ok],
+    const sig=JSON.stringify([s.in,s.out,s.sel,s.spdif&&[s.spdif.state,s.spdif.src,s.spdif.fs],
       s.ac3&&[s.ac3.format,s.ac3.mode,s.ac3.drc],s.status.usb.fs,s.status.usb.resampling]);
     if(!S||sig!==S._sig){S=s;S._sig=sig;if(!document.activeElement||document.activeElement.type!=="range")rebuild();}
     else S.status=s.status;
     const st=s.status;
-    $("#status").textContent=`${s.fs/1000} kHz${s.spdif&&s.spdif.master?" (S/PDIF)":""} · CPU ${st.cpu}%${s.ac3&&s.ac3.play==="playing"?" · Dolby "+s.ac3.mode+" "+st.ac3_cpu+"%":""} · late ${st.late} · clip ${st.clipped} · USB ${st.usb.mounted?(st.usb.play||st.usb.rec?"streaming":"connected"):"—"} · WiFi ${st.wifi.state} ${st.wifi.ip!=="-"?st.wifi.ip:""} · BLE ${st.ble?"connected":"idle"}${s.hdmi&&s.hdmi.tv?" · TV "+(s.hdmi.sam?"sound here":"connected"):""}`;
+    $("#status").textContent=`${s.fs/1000} kHz${s.spdif&&s.spdif.state==="active"?" · "+s.spdif.src+" "+(s.spdif.fs/1000)+" kHz":""} · CPU ${st.cpu}%${s.ac3&&s.ac3.play==="playing"?" · Dolby "+s.ac3.mode+" "+st.ac3_cpu+"%":""} · late ${st.late} · clip ${st.clipped} · USB ${st.usb.mounted?(st.usb.play||st.usb.rec?"streaming":"connected"):"—"} · WiFi ${st.wifi.state} ${st.wifi.ip!=="-"?st.wifi.ip:""} · BLE ${st.ble?"connected":"idle"}${s.hdmi&&s.hdmi.tv?" · TV "+(s.hdmi.sam?"sound here":"connected"):""}`;
   }catch(e){$("#status").textContent="offline";}
 }
 function rebuild(){buildMaster();buildInputs();}

@@ -1,5 +1,6 @@
-// HDMI port: CEC and EDID (the TV is detected over DDC; hot plug is not wired). ARC is wired from HDMI pin 14 to an RCA
-// socket (J20), to be patched into the DIR9001's coax input when wanted.
+// HDMI port: CEC and EDID (the TV is detected over DDC; hot plug is not wired). ARC
+// (HDMI pin 14) goes through a line receiver to GP13: the digital input decodes it
+// (spdif.c), ahead of the optical input.
 //
 // CEC makes the mixer the TV's Audio System: the TV remote's volume and mute
 // keys set the master level, and ARC is started with the TV so it sends its

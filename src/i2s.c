@@ -1,9 +1,8 @@
-// I2S capture/playback on PIO. PIO2 makes the Pico's own SCKI, BCK and LRCK from
-// clk_sys (153.6 MHz = 3200 fs) on GP9/GP14/GP15. A mux (U5) passes either those
-// or the DIR9001's clocks to every converter and back to GP2/GP3; see spdif.c.
-// PIO0 SM0 receives all 4 ADC lines, PIO0 SM1 the DIR9001's data line, PIO1
-// SM0-SM2 transmit the three DAC lines; all follow BCK/LRCK through GP2/GP3,
-// whichever device is the master.
+// I2S capture/playback on PIO. PIO2 makes SCKI, BCK and LRCK from clk_sys
+// (153.6 MHz = 3200 fs) on GP9/GP14/GP15, for every converter. PIO0 SM0
+// receives all 4 ADC lines and PIO1 SM0-SM2 transmit the three DAC lines; they
+// follow BCK/LRCK by reading GP14/GP15 back. PIO0 SM1 and SM2 are the digital
+// input receivers (optical on GP10, ARC on GP13), each at its source's rate.
 // Each streams through an endless DMA channel into a 4 KiB ring: no
 // interrupts, no chaining.
 
@@ -18,13 +17,13 @@
 
 uint32_t i2s_rx_ring[RX_RING_WORDS] __attribute__((aligned(RX_RING_BYTES)));
 uint32_t i2s_tx_ring[N_DAC][TX_RING_WORDS] __attribute__((aligned(TX_RING_BYTES)));   // each row 512 B
-uint32_t i2s_spdif_ring[RX_RING_WORDS] __attribute__((aligned(RX_RING_BYTES)));
+uint32_t i2s_sp_ring[N_SPDIF][SP_RING_WORDS] __attribute__((aligned(SP_RING_BYTES)));   // each row 2 KiB
 
 #define PIO_RX pio0
 #define PIO_TX pio1
 #define PIO_CLK pio2
 #define SM 0u
-#define SM_SPDIF 1u
+#define SM_SP0 1u      // receivers: PIO0 SM1 (optical), SM2 (ARC)
 #define SM_SCKI 0u
 #define SM_BCK 1u
 
@@ -33,10 +32,19 @@ static uint16_t tx_prog[I2S_PROG_LEN];
 static uint16_t scki_prog[CLK_SCKI_PROG_LEN];
 static uint16_t bck_prog[CLK_BCK_PROG_LEN];
 static bool clock_ok;
-static int rx_dma, tx_dma[N_DAC], spdif_dma;
+static int rx_dma, tx_dma[N_DAC], sp_dma[N_SPDIF];
 static const uint dac_pins[N_DAC] = { PIN_DAC, PIN_DAC2, PIN_DAC3 };
 #define TX_SM_MASK ((1u << N_DAC) - 1u)      // PIO1 SM0..SM(N_DAC-1)
-static uint off_rx_prog, off_tx_prog;
+static uint16_t sp_prog[SPDIF_RX_PROG_LEN];
+static uint off_sp;
+static const uint sp_pins[N_SPDIF] = { PIN_SPDIF_OPT, PIN_ARC };
+
+// Receiver settings: P polls (odd), K = 2P + 5 cycles per UI, clock divider
+// 153.6 MHz / (K x 128 fs) in 1/256 steps (i2s_programs.h; checked against
+// jittered signals by test/pio_sim.py).
+const uint32_t sp_rate_hz[SP_RATES] = { 32000, 44100, 48000, 88200, 96000 };
+static const uint8_t sp_p[SP_RATES] = { 15, 11, 9, 3, 3 };
+static const uint16_t sp_div256[SP_RATES] = { 274, 258, 278, 317, 291 };
 
 static void preload_y(PIO pio, uint sm) {
     // y = loop count via the TX FIFO; then empty the OSR so the first 'out' autopulls.
@@ -91,21 +99,15 @@ void i2s_init(void) {
     i2s_build_programs(rx_prog, tx_prog, PIN_BCK);
 
     clock_init();
-    // The receive/transmit machines read BCK/LRCK from the clock mux on GP2/GP3,
-    // which are inputs only. I2S: LRCK low = left. Invert the input so the
-    // programs' frame sync is high for the left slot.
-    gpio_init(PIN_BCK);
-    gpio_init(PIN_LRCK);
-    gpio_set_oeover(PIN_BCK, GPIO_OVERRIDE_LOW);
-    gpio_set_oeover(PIN_LRCK, GPIO_OVERRIDE_LOW);
+    // The receive/transmit machines read BCK/LRCK back from the clock pins.
+    // I2S: LRCK low = left. Invert LRCK's input (only the input: the pin still
+    // drives true LRCK) so the programs' frame sync is high for the left slot.
     gpio_set_inover(PIN_LRCK, GPIO_OVERRIDE_INVERT);
 
     pio_program_t prog_rx = { .instructions = rx_prog, .length = I2S_PROG_LEN, .origin = -1 };
     pio_program_t prog_tx = { .instructions = tx_prog, .length = I2S_PROG_LEN, .origin = -1 };
     uint off_rx = pio_add_program(PIO_RX, &prog_rx);
     uint off_tx = pio_add_program(PIO_TX, &prog_tx);
-    off_rx_prog = off_rx;
-    off_tx_prog = off_tx;
 
     // ---- Receive: 4 ADC lines ----
     pio_sm_claim(PIO_RX, SM);
@@ -135,33 +137,35 @@ void i2s_init(void) {
     channel_config_set_high_priority(&d, true);
     dma_channel_configure(rx_dma, &d, i2s_rx_ring, &PIO_RX->rxf[SM], dma_encode_endless_transfer_count(), true);
 
-    // ---- Receive: the DIR9001's data line, same program, own ring ----
-    // `in pins, 4` from GP10: bit 0 of each nibble is the S/PDIF data; GP11-13
-    // fill the other bits and are ignored.
-    pio_sm_claim(PIO_RX, SM_SPDIF);
-    gpio_init(PIN_SPDIF_DATA);
-    gpio_set_dir(PIN_SPDIF_DATA, GPIO_IN);
-    gpio_pull_down(PIN_SPDIF_DATA);      // no module: silence
-    c = pio_get_default_sm_config();
-    sm_config_set_wrap(&c, off_rx, off_rx + I2S_PROG_LEN - 1);
-    sm_config_set_in_pins(&c, PIN_SPDIF_DATA);
-    sm_config_set_jmp_pin(&c, PIN_LRCK);
-    sm_config_set_in_shift(&c, false, true, 32);
-    sm_config_set_clkdiv_int_frac8(&c, 1, 0);
-    pio_sm_init(PIO_RX, SM_SPDIF, off_rx, &c);
-    preload_y(PIO_RX, SM_SPDIF);
-    pio_sm_clear_fifos(PIO_RX, SM_SPDIF);
-
-    spdif_dma = dma_claim_unused_channel(true);
-    d = dma_channel_get_default_config(spdif_dma);
-    channel_config_set_transfer_data_size(&d, DMA_SIZE_32);
-    channel_config_set_read_increment(&d, false);
-    channel_config_set_write_increment(&d, true);
-    channel_config_set_ring(&d, true, RX_RING_BITS);
-    channel_config_set_dreq(&d, pio_get_dreq(PIO_RX, SM_SPDIF, false));
-    channel_config_set_high_priority(&d, true);
-    dma_channel_configure(spdif_dma, &d, i2s_spdif_ring, &PIO_RX->rxf[SM_SPDIF],
-                          dma_encode_endless_transfer_count(), true);
+    // ---- Digital input receivers: PIO0 SM1 (optical), SM2 (ARC), one program ----
+    i2s_build_spdif_program(sp_prog);
+    pio_program_t prog_sp = { .instructions = sp_prog, .length = SPDIF_RX_PROG_LEN, .origin = -1 };
+    off_sp = pio_add_program(PIO_RX, &prog_sp);
+    for (uint n = 0; n < N_SPDIF; n++) {
+        uint sm = SM_SP0 + n, pin = sp_pins[n];
+        pio_sm_claim(PIO_RX, sm);
+        gpio_init(pin);
+        gpio_set_dir(pin, GPIO_IN);
+        gpio_pull_down(pin);             // nothing fitted: a steady level, never a signal
+        c = pio_get_default_sm_config();
+        sm_config_set_wrap(&c, off_sp, off_sp + 11u);      // rwait (11) wraps to hi (0)
+        sm_config_set_in_pins(&c, pin);
+        sm_config_set_jmp_pin(&c, pin);
+        sm_config_set_in_shift(&c, false, true, 32);       // MSB first, autopush 32
+        sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
+        pio_sm_init(PIO_RX, sm, off_sp, &c);
+        for (uint i = 0; i < SP_RING_WORDS; i++) i2s_sp_ring[n][i] = 0;
+        sp_dma[n] = dma_claim_unused_channel(true);
+        d = dma_channel_get_default_config(sp_dma[n]);
+        channel_config_set_transfer_data_size(&d, DMA_SIZE_32);
+        channel_config_set_read_increment(&d, false);
+        channel_config_set_write_increment(&d, true);
+        channel_config_set_ring(&d, true, SP_RING_BITS);
+        channel_config_set_dreq(&d, pio_get_dreq(PIO_RX, sm, false));
+        dma_channel_configure(sp_dma[n], &d, i2s_sp_ring[n], &PIO_RX->rxf[sm], dma_encode_endless_transfer_count(),
+                              true);
+        i2s_sp_set_rate(n, SP_RATE_44K1);
+    }
 
     // ---- Transmit: one machine per DAC line (PIO1 SM n -> DAC n+1), same program ----
     for (uint n = 0; n < N_DAC; n++) {
@@ -201,40 +205,35 @@ void i2s_start(void) {
         pio_clkdiv_restart_sm_mask(PIO_CLK, (1u << SM_SCKI) | (1u << SM_BCK));
         pio_enable_sm_mask_in_sync(PIO_CLK, (1u << SM_SCKI) | (1u << SM_BCK));
     }
-    // PIO0 SM0 + SM1 and PIO1 SM0-2 started in the same cycle (RP2350 multi-PIO
-    // sync); each waits for the next frame start, so the ADC and S/PDIF rings
-    // fill in step and the three DAC rings are read in step.
-    pio_enable_sm_multi_mask_in_sync(PIO_RX, 0, (1u << SM) | (1u << SM_SPDIF), TX_SM_MASK);
+    // PIO0 SM0 and PIO1 SM0-2 started in the same cycle (RP2350 multi-PIO
+    // sync); each waits for the next frame start, so the ADC ring fills in
+    // step with the three DAC rings being read. (The digital input receivers
+    // run on their own: their data is not in step with our clocks.)
+    pio_enable_sm_multi_mask_in_sync(PIO_RX, 0, 1u << SM, TX_SM_MASK);
 }
 
-// Stop a data machine and its DMA, and put both back at the start.
-static void reset_data_sm(PIO pio, uint sm, uint off, int dma) {
-    pio_sm_set_enabled(pio, sm, false);
-    dma_channel_abort(dma);
-    pio_sm_clear_fifos(pio, sm);
-    pio_sm_restart(pio, sm);
-    pio_sm_exec(pio, sm, pio_encode_jmp(off));
-    preload_y(pio, sm);
-    pio_sm_clear_fifos(pio, sm);
+void i2s_sp_set_rate(uint32_t n, sp_rate_t r) {
+    uint sm = SM_SP0 + n;
+    pio_sm_set_enabled(PIO_RX, sm, false);
+    pio_sm_set_clkdiv_int_frac8(PIO_RX, sm, sp_div256[r] >> 8, sp_div256[r] & 0xFFu);
+    // OSR = P, X = P - 1, via the TX FIFO (joined to RX, so unjoin briefly).
+    pio_sm_restart(PIO_RX, sm);
+    hw_clear_bits(&PIO_RX->sm[sm].shiftctrl, PIO_SM0_SHIFTCTRL_FJOIN_RX_BITS);
+    pio_sm_clear_fifos(PIO_RX, sm);
+    pio_sm_put(PIO_RX, sm, sp_p[r] - 1u);
+    pio_sm_exec(PIO_RX, sm, pio_encode_pull(false, true));
+    pio_sm_exec(PIO_RX, sm, pio_encode_mov(pio_x, pio_osr));
+    pio_sm_put(PIO_RX, sm, sp_p[r]);
+    pio_sm_exec(PIO_RX, sm, pio_encode_pull(false, true));
+    hw_set_bits(&PIO_RX->sm[sm].shiftctrl, PIO_SM0_SHIFTCTRL_FJOIN_RX_BITS);
+    pio_sm_clkdiv_restart(PIO_RX, sm);
+    pio_sm_exec(PIO_RX, sm, pio_encode_jmp(off_sp));
+    pio_sm_set_enabled(PIO_RX, sm, true);
 }
 
-void i2s_restart(void) {
-    reset_data_sm(PIO_RX, SM, off_rx_prog, rx_dma);
-    reset_data_sm(PIO_RX, SM_SPDIF, off_rx_prog, spdif_dma);
-    uint32_t dmas = (1u << rx_dma) | (1u << spdif_dma);
-    for (uint n = 0; n < N_DAC; n++) {
-        reset_data_sm(PIO_TX, n, off_tx_prog, tx_dma[n]);
-        for (uint i = 0; i < TX_RING_WORDS; i++) i2s_tx_ring[n][i] = 0;
-        dma_channel_set_read_addr(tx_dma[n], i2s_tx_ring[n], false);
-        dma_channel_set_trans_count(tx_dma[n], dma_encode_endless_transfer_count(), false);
-        dmas |= 1u << tx_dma[n];
-    }
-    dma_channel_set_write_addr(rx_dma, i2s_rx_ring, false);
-    dma_channel_set_write_addr(spdif_dma, i2s_spdif_ring, false);
-    dma_channel_set_trans_count(rx_dma, dma_encode_endless_transfer_count(), false);
-    dma_channel_set_trans_count(spdif_dma, dma_encode_endless_transfer_count(), false);
-    dma_start_channel_mask(dmas);
-    pio_enable_sm_multi_mask_in_sync(PIO_RX, 0, (1u << SM) | (1u << SM_SPDIF), TX_SM_MASK);
+uint32_t __not_in_flash_func(i2s_sp_word_pos)(uint32_t n) {
+    uint32_t addr = dma_hw->ch[sp_dma[n]].write_addr;
+    return ((addr - (uint32_t)i2s_sp_ring[n]) & (SP_RING_BYTES - 1u)) / 4u;
 }
 
 uint32_t __not_in_flash_func(i2s_rx_frame_pos)(void) {

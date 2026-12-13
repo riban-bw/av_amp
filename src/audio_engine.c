@@ -5,8 +5,10 @@
 //
 // Two contexts on core 1:
 //   * engine_tick (SysTick interrupt, ENGINE_TICKS_PER_BLOCK per 48 kHz block):
-//     processes every block the receive DMA has completed. It also parses the
-//     S/PDIF data for IEC 61937 bursts and collects AC-3 frames.
+//     processes every block the receive DMA has completed. Each block it also
+//     decodes the selected digital input's new frames (spdif_rx.h), parses them
+//     for IEC 61937 bursts (collecting AC-3 frames), and resamples the PCM or
+//     the decoded Dolby Digital to 48 kHz (asrc.h).
 //   * thread mode: the AC-3 decoder (engine_ac3_poll), which fills ac3_ring with
 //     decoded 5.1 audio; the interrupt plays it. A syncframe takes a few ms to
 //     decode, so the mixer must be able to pre-empt it.
@@ -16,7 +18,10 @@
 #include "i2s_pack.h"
 #include "iec61937.h"
 #include "ac3.h"
+#include "spdif_rx.h"
+#include "asrc.h"
 
+#include <string.h>
 #include "pico/multicore.h"
 #include "hardware/structs/systick.h"
 #include "hardware/structs/m33.h"
@@ -29,6 +34,7 @@ volatile engine_params_t engine_params;
 volatile engine_meters_t engine_meters;
 volatile engine_stats_t engine_stats;
 volatile engine_ac3_t engine_ac3;
+volatile engine_sp_t engine_sp;
 volatile bool engine_usb_play_active;
 volatile uint8_t engine_usb_play_ch;
 volatile uint8_t engine_usb_rec_ch;
@@ -80,7 +86,8 @@ static float ac3_blk[BLOCK_FRAMES][AC3_OUT_N];        // this block's decoded fr
 _Static_assert((AC3_RING_FRAMES & (AC3_RING_FRAMES - 1)) == 0, "AC-3 ring must be a power of two");
 // Steady state: a decoded frame is written when about AC3_PAD_FRAMES (plus
 // decode-time jitter) are left, so it must fit on top of that.
-_Static_assert(AC3_RING_FRAMES >= AC3_FRAME_SAMPLES + AC3_PAD_FRAMES, "AC-3 ring too small");
+// The resampler also keeps ASRC_TAPS frames behind its position.
+_Static_assert(AC3_RING_FRAMES >= AC3_FRAME_SAMPLES + AC3_PAD_FRAMES + ASRC_TAPS, "AC-3 ring too small");
 _Static_assert((OUT_DELAY_FRAMES & (OUT_DELAY_FRAMES - 1)) == 0, "output delay line must be a power of two");
 
 static inline __attribute__((always_inline)) uint32_t cycles(void) {
@@ -110,6 +117,127 @@ static inline __attribute__((always_inline)) float smooth_to(float cur, float tg
     return b;
 }
 
+// ---------------------------------------------------------------------------
+// Digital input: decode, then resample to 48 kHz
+// ---------------------------------------------------------------------------
+// Acquire: decode for SP_ACQ_BLOCKS (50 ms) and count the frames to measure
+// the source's rate, then run: the resampler starts SP_TARGET_FRAMES behind
+// the newest frame and its control loop holds it there. If the buffer runs
+// dry or over (the signal broke or changed rate), measure again.
+#define SP_FRAMES_MAX 160u                            // frames decoded per block (96 kHz, a few blocks late)
+_Static_assert((SP_FIFO_FRAMES & (SP_FIFO_FRAMES - 1)) == 0, "S/PDIF FIFO must be a power of two");
+static sprx_t sprx;
+static asrc_t sp_asrc, ac3_asrc;
+static asrc_hb_t sp_hb;
+static float sp_fifo[SP_FIFO_FRAMES][2];              // decoded PCM (at the source's rate, or half it)
+static uint32_t sp_arrived;                           // frames written to sp_fifo
+static uint32_t sp_rd;                                // next receiver word to decode
+static uint32_t sp_wpos[N_SPDIF];                     // receivers' DMA positions last seen
+static uint8_t sp_src_cur, sp_gen_cur;
+static uint32_t acq_blocks, acq_frames, acq_losses;
+static int32_t sp_dec[SP_FRAMES_MAX * 2];
+static float sp_blk[BLOCK_FRAMES][2];                 // this block's resampled PCM
+static bool sp_on;                                    // sp_blk carries the input
+
+static uint32_t __not_in_flash_func(snap_rate)(float fs) {
+    // Comparisons, not a table: a const table would sit in flash.
+    uint32_t s = fs < 38000.0f ? 32000u : fs < 46050.0f ? 44100u : fs < 68100.0f ? 48000u : fs < 92100.0f ? 88200u : 96000u;
+    if (absf(fs - (float)s) < 0.005f * (float)s) return s;
+    return (uint32_t)(fs + 0.5f);
+}
+
+static void __not_in_flash_func(sp_reset)(uint8_t src) {
+    sprx_reset(&sprx);
+    for (uint32_t i = 0; i < 64; i++) sp_hb.h[i][0] = sp_hb.h[i][1] = 0.0f;
+    sp_hb.n = 0;
+    for (uint32_t i = 0; i < SP_FIFO_FRAMES; i++) sp_fifo[i][0] = sp_fifo[i][1] = 0.0f;
+    sp_arrived = 0;
+    acq_blocks = acq_frames = 0;
+    acq_losses = sprx.sync_losses;
+    engine_sp.state = src ? SPE_ACQUIRE : SPE_OFF;
+    engine_sp.src = src;
+    engine_sp.fs = 0;
+    engine_sp.ppm = 0.0f;
+    engine_sp.decimate = 0;
+    if (src) sp_rd = sp_wpos[src - 1u];
+}
+
+// Decode this block's frames from the selected receiver and resample them
+// into sp_blk. `bitstream`: Dolby Digital is (or was just) arriving, so the
+// PCM path carries silence.
+static void __not_in_flash_func(sp_block)(bool bitstream) {
+    for (uint32_t n = 0; n < N_SPDIF; n++) {
+        uint32_t p = i2s_sp_word_pos(n);
+        engine_sp.words[n] += (p - sp_wpos[n]) & (SP_RING_WORDS - 1u);
+        sp_wpos[n] = p;
+    }
+    engine_sp.blocks = engine_stats.blocks;
+    uint8_t src = engine_params.sp_src, gen = engine_params.sp_gen;
+    if (src > N_SPDIF) src = 0;
+    if (src != sp_src_cur || gen != sp_gen_cur) {
+        sp_src_cur = src;
+        sp_gen_cur = gen;
+        sp_reset(src);
+    }
+    sp_on = false;
+    if (!src) return;
+
+    const uint32_t *ring = i2s_sp_ring[src - 1u];
+    uint32_t end = sp_wpos[src - 1u], n = 0;
+    while (sp_rd != end) {
+        sprx_word(&sprx, ring[sp_rd], sp_dec, &n, SP_FRAMES_MAX);
+        sp_rd = (sp_rd + 1u) & (SP_RING_WORDS - 1u);
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t l = sp_dec[2 * i], r = sp_dec[2 * i + 1];
+        iec_frame(&iec, l, r);
+        bool pcm = iec.hold == 0 && !bitstream;      // a bitstream must never be played as PCM
+        float fl = pcm ? (float)l * IN_SCALE : 0.0f, fr = pcm ? (float)r * IN_SCALE : 0.0f;
+        if (engine_sp.decimate) {
+            float o[2];
+            if (!asrc_hb_feed(&sp_hb, fl, fr, o)) continue;
+            fl = o[0];
+            fr = o[1];
+        }
+        float *d = sp_fifo[sp_arrived & (SP_FIFO_FRAMES - 1u)];
+        d[0] = fl;
+        d[1] = fr;
+        sp_arrived++;
+    }
+    engine_sp.frames = sprx.frames;
+    engine_sp.parity_errors = sprx.parity_errors;
+    engine_sp.sync_losses = sprx.sync_losses;
+
+    if (engine_sp.state == SPE_ACQUIRE) {
+        if (sprx.good < SPRX_VERIFY || sprx.sync_losses != acq_losses) {   // not (steadily) decoding yet
+            acq_blocks = acq_frames = 0;
+            acq_losses = sprx.sync_losses;
+            return;
+        }
+        acq_blocks++;
+        acq_frames += n;
+        if (acq_blocks == 10u)                       // 3.3 ms: enough to tell 88.2/96 kHz (halve them first)
+            engine_sp.decimate = acq_frames * 3u > 10u * BLOCK_FRAMES * 4u;
+        if (acq_blocks < SP_ACQ_BLOCKS) return;
+        uint32_t fs = snap_rate((float)acq_frames * ((float)AUDIO_FS / (float)(acq_blocks * BLOCK_FRAMES)));
+        engine_sp.fs = fs;
+        float ratio = (float)(engine_sp.decimate ? fs / 2u : fs) / (float)AUDIO_FS;
+        asrc_start(&sp_asrc, sp_arrived, ratio, SP_TARGET_FRAMES);
+        engine_sp.state = SPE_RUN;
+    }
+    asrc_update(&sp_asrc, sp_arrived);
+    engine_sp.ppm = sp_asrc.ppm;
+    float fill = asrc_fill(&sp_asrc, sp_arrived);
+    if (fill < (float)ASRC_HALF + 2.0f || fill > (float)(SP_FIFO_FRAMES - 2u * ASRC_TAPS) ||
+        absf(sp_asrc.integ) > 0.005f) {             // broke off, or the rate changed: measure again
+        engine_sp.restarts++;
+        sp_reset(src);
+        return;
+    }
+    for (uint32_t f = 0; f < BLOCK_FRAMES; f++) asrc_frame(&sp_asrc, &sp_fifo[0][0], 2u, SP_FIFO_FRAMES - 1u, 2u, sp_blk[f]);
+    sp_on = true;
+}
+
 // Take this block's decoded AC-3 frames from the ring (or silence). Returns
 // true if any decoded audio plays in this block.
 static bool __not_in_flash_func(ac3_take_block)(void) {
@@ -121,9 +249,10 @@ static bool __not_in_flash_func(ac3_take_block)(void) {
         return false;
     }
     uint32_t avail = ac3_wr - ac3_rd;
+    bool run = engine_sp.state == SPE_RUN;   // the source's rate is known: the resampler can follow it
     switch (engine_ac3.play) {
     case AC3_IDLE:
-        if (avail >= AC3_START_FRAMES) {
+        if (run && avail >= AC3_START_FRAMES) {
             engine_ac3.play = AC3_BUFFERING;
             ac3_pad = AC3_PAD_FRAMES + ac3_dly;  // the lip-sync delay is this silence: then constant
         } else if (!iec.hold && avail) {
@@ -131,34 +260,46 @@ static bool __not_in_flash_func(ac3_take_block)(void) {
         }
         return false;
     case AC3_BUFFERING:
+        if (!run) { engine_ac3.play = AC3_IDLE; return false; }
         if (ac3_pad > BLOCK_FRAMES) { ac3_pad -= BLOCK_FRAMES; return false; }
         engine_ac3.play = AC3_PLAYING;
+        // The decoded audio runs at the source's rate, like the PCM: follow it
+        // with the same ratio, starting with the first decoded frame. The
+        // filter's history before it is silence (the decoder never writes
+        // there: it stays more than a syncframe short of a full ring).
+        for (uint32_t i = 1; i < ASRC_HALF; i++)
+            for (uint32_t c = 0; c < AC3_OUT_N; c++) ac3_ring[(ac3_rd - i) & (AC3_RING_FRAMES - 1u)][c] = 0.0f;
+        ac3_asrc = sp_asrc;
+        ac3_asrc.pos = (uint64_t)ac3_rd << 32;
         /* fall through */
-    default:
-        if (avail < BLOCK_FRAMES) {
+    default: {
+        ac3_asrc.step = run ? sp_asrc.step : ac3_asrc.step;
+        uint64_t last = ac3_asrc.pos + ((uint64_t)ac3_asrc.step << 2) * (BLOCK_FRAMES - 1u);
+        uint32_t newest = (uint32_t)(last >> 32) + ASRC_HALF;
+        if (!run || (int32_t)(ac3_wr - newest) <= 0) {
             // An underrun only if frames are still waiting or bursts still
             // arriving (the last one less than a period ago); otherwise the
             // stream simply ended.
-            if (iec_queued(&iec) || iec.hold > IEC_HOLD_FRAMES - IEC_PERIOD_AC3 - BLOCK_FRAMES)
+            if (run && (iec_queued(&iec) || iec.hold > IEC_HOLD_FRAMES - IEC_PERIOD_AC3 - BLOCK_FRAMES))
                 engine_ac3.underruns++;
             engine_ac3.play = AC3_IDLE;
+            __dmb();
+            ac3_rd = ac3_wr;                 // drop the filter's history: a restart begins afresh
             return false;
         }
         __dmb();
-        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
-            const float *src = ac3_ring[(ac3_rd + f) & (AC3_RING_FRAMES - 1u)];
-            for (uint32_t c = 0; c < AC3_OUT_N; c++) ac3_blk[f][c] = src[c];
-        }
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++)
+            asrc_frame(&ac3_asrc, &ac3_ring[0][0], AC3_OUT_N, AC3_RING_FRAMES - 1u, AC3_OUT_N, ac3_blk[f]);
         __dmb();
-        ac3_rd += BLOCK_FRAMES;
+        ac3_rd = asrc_first(ac3_asrc.pos);   // oldest frame still needed
         return true;
+    }
     }
 }
 
 static int32_t usb_play_blk[BLOCK_FRAMES * USB_PLAY_MAX];
 static int32_t usb_rec_blk[BLOCK_FRAMES * USB_REC_MAX];
 static int32_t hw_in[I2S_RX_LANES * 2];
-static int32_t sp_in[2];
 
 static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk) {
     const float inv_n = 1.0f / (float)BLOCK_FRAMES;
@@ -182,10 +323,11 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
         play_ch = 0;
     }
 
-    // --- Decoded Dolby Digital for this block ---
-    bool ac3_on = ac3_take_block();
-    // Any AC-3 audio still in the buffers: the S/PDIF input is not PCM yet.
+    // --- Digital input and decoded Dolby Digital for this block ---
+    // Any AC-3 audio still in the buffers: the digital input is not PCM yet.
     bool ac3_busy = engine_ac3.play != AC3_IDLE || ac3_wr != ac3_rd || iec_queued(&iec);
+    sp_block(ac3_busy);
+    bool ac3_on = ac3_take_block();
     uint32_t od[N_OUT];
     for (uint32_t c = 0; c < N_OUT; c++) {
         od[c] = engine_params.out_delay[c];
@@ -214,9 +356,6 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
     for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
         uint32_t fr = rx_blk * BLOCK_FRAMES + f;
         i2s_unpack_frame(&i2s_rx_ring[fr * RX_WORDS_PER_FRAME], hw_in);
-        i2s_unpack_lane0(&i2s_spdif_ring[fr * RX_WORDS_PER_FRAME], sp_in);
-        iec_frame(&iec, sp_in[0], sp_in[1]);
-        bool sp_pcm = iec.hold == 0 && !ac3_busy;   // a bitstream must never be played as PCM
 
         float mix[N_OUT];
         mix[OUT_FL] = mix[OUT_FR] = 0.0f;
@@ -227,9 +366,9 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
                 l = (float)hw_in[2 * (i - IN_ADC0)] * g;
                 r = (float)hw_in[2 * (i - IN_ADC0) + 1] * g;
             } else if (i == IN_SPDIF) {
-                if (sp_pcm) {
-                    l = (float)sp_in[0] * g;
-                    r = (float)sp_in[1] * g;
+                if (sp_on) {
+                    l = sp_blk[f][0] * cur_in[i];
+                    r = sp_blk[f][1] * cur_in[i];
                 } else {
                     l = r = 0.0f;
                 }
@@ -466,12 +605,18 @@ void engine_init(void) {
     ac3_dly = 0;
     ac3_resync = false;
     out_dw = 0;
+    sprx_init(&sprx);
+    sp_src_cur = sp_gen_cur = 0;
+    for (uint32_t n = 0; n < N_SPDIF; n++) sp_wpos[n] = i2s_sp_word_pos(n);
+    memset((void *)&engine_sp, 0, sizeof engine_sp);
+    sp_reset(0);
     engine_ac3.play = AC3_IDLE;
     tick_started = false;
 }
 
 void engine_launch_core1(void) {
     ac3_tables_init();       // uses libm: core 0, before core 1 starts
+    asrc_init();
 #if PICO_ON_DEVICE
     // The vector table is shared by both cores; only core 1 enables SysTick.
     exception_set_exclusive_handler(SYSTICK_EXCEPTION, engine_tick);

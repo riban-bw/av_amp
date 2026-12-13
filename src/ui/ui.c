@@ -194,9 +194,14 @@ static void build_strip_rows(void) {
         ui_status_t st;
         ui_host_status(&st);
         row_t *r = add(R_INFO, P_SIG, "Signal");
-        if (st.spdif_master) fmt_khz(r->value, sizeof r->value, st.fs);
-        else snprintf(r->value, sizeof r->value, "%s", st.spdif_locked ? "locking" : "none");
-        r->vcol = st.spdif_master ? C_OK : C_DIM;
+        if (st.spdif_on) {
+            char khz[16];
+            fmt_khz(khz, sizeof khz, st.spdif_fs);
+            snprintf(r->value, sizeof r->value, "%s, %s", st.spdif_src, khz);
+        } else {
+            snprintf(r->value, sizeof r->value, "%s", st.spdif_signal ? "starting" : "none");
+        }
+        r->vcol = st.spdif_on ? C_OK : C_DIM;
     }
 }
 
@@ -256,17 +261,20 @@ static void build_rows(void) {
     }
     case S_TV: {
         ui_host_status(&st);
-        row_t *r = add(R_INFO, T_SPDIF, "S/PDIF in");
-        if (st.spdif_master) fmt_khz(r->value, sizeof r->value, st.fs);
-        else snprintf(r->value, sizeof r->value, "%s", st.spdif_locked ? "locking" : "no signal");
-        r->vcol = st.spdif_master ? C_OK : C_DIM;
-        if (st.spdif_master) {
+        row_t *r = add(R_INFO, T_SPDIF, "Digital in");
+        if (st.spdif_on) {
+            char khz[16];
+            fmt_khz(khz, sizeof khz, st.spdif_fs);
+            snprintf(r->value, sizeof r->value, "%s, %s", st.spdif_src, khz);
+        } else {
+            snprintf(r->value, sizeof r->value, "%s", st.spdif_signal ? "starting" : "no signal");
+        }
+        r->vcol = st.spdif_on ? C_OK : C_DIM;
+        if (st.spdif_on) {
             r = add(R_INFO, T_FMT, "Format");
             snprintf(r->value, sizeof r->value, "%s", st.spdif_fmt);
             r->vcol = strcmp(st.spdif_fmt, "unsupported") == 0 ? C_WARN : C_TEXT;
         }
-        r = add(R_INFO, T_CLOCK, "Clock master");
-        snprintf(r->value, sizeof r->value, "%s", st.spdif_master ? "S/PDIF" : "internal 48 kHz");
         r = add(R_INFO, T_USBFS, "USB audio");
         snprintf(r->value, sizeof r->value, "%s",
                  st.usb_ok ? (st.usb_resampling ? "ok, resampled" : "ok") : "off (not 44.1/48 kHz)");
@@ -682,8 +690,9 @@ static void title_bar(const char *title) {
         uint16_t wc = strcmp(st.wifi, "connected") == 0 ? C_OK : C_DIM;
         x = gfx_text_r(&font_sm, x, 16, wifi_lbl, wc) - gfx_text_w(&font_sm, wifi_lbl) - 10;
     }
-    if (st.spdif_master) {
-        x = gfx_text_r(&font_sm, x, 16, "S/P", C_OK) - gfx_text_w(&font_sm, "S/P") - 10;
+    if (st.spdif_on) {
+        const char *d = strcmp(st.spdif_src, "ARC") == 0 ? "ARC" : "OPT";
+        x = gfx_text_r(&font_sm, x, 16, d, C_OK) - gfx_text_w(&font_sm, d) - 10;
     }
     if (st.tv) {
         uint16_t tc = st.sam ? C_OK : C_TEXT;
@@ -759,10 +768,11 @@ static void draw_home(void) {
         ui_status_t st;
         ui_host_status(&st);
         char src[64], khz[16];
-        fmt_khz(khz, sizeof khz, st.fs);
-        if (st.spdif_master) snprintf(src, sizeof src, "%s: %s, %s", mixer.in[IN_SPDIF].name, st.spdif_fmt, khz);
-        else snprintf(src, sizeof src, "%s: %s", mixer.in[IN_SPDIF].name, st.spdif_locked ? "locking" : "no signal");
-        gfx_text_fit(&font_md, 12, 176, src, GFX_W - 24, st.spdif_master ? C_TEXT : C_DIM);
+        fmt_khz(khz, sizeof khz, st.spdif_fs);
+        if (st.spdif_on)
+            snprintf(src, sizeof src, "%s: %s %s, %s", mixer.in[IN_SPDIF].name, st.spdif_src, st.spdif_fmt, khz);
+        else snprintf(src, sizeof src, "%s: %s", mixer.in[IN_SPDIF].name, st.spdif_signal ? "starting" : "no signal");
+        gfx_text_fit(&font_md, 12, 176, src, GFX_W - 24, st.spdif_on ? C_TEXT : C_DIM);
         gfx_hline(8, 188, GFX_W - 16, C_LINE);
         for (int i = 0; i < (int)N_IN; i++) {
             bool present = mixer_in_present[i];

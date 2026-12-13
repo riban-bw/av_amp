@@ -45,11 +45,9 @@ extern const char *const mixer_out_labels[N_OUT];  // "Front L", ... for display
 
 extern mixer_state_t mixer;
 
-// Clock switch in progress (spdif.c): the output is held silent.
-extern bool mixer_clock_mute;
 
 // Presence, filled in by hw.c: the ADCs (a build setting); USB while playback is enabled;
-// S/PDIF while the DIR9001 is locked and is the clock master.
+// the digital input while it plays (spdif.c).
 extern bool mixer_in_present[N_IN];
 
 void mixer_defaults(mixer_state_t *m);
@@ -73,5 +71,3 @@ void mixer_default_name(int i, char *buf, size_t cap);
 extern const char *const mixer_name_presets[];
 extern const int mixer_name_preset_count;
 
-// Sample rate the clocks run at (spdif.c, on every change): delays are converted at it.
-void mixer_set_fs(uint32_t fs);

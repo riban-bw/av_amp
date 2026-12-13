@@ -34,16 +34,6 @@ void i2s_unpack_frame(const uint32_t *raw, int32_t *samples) {
     }
 }
 
-// Line 0 only (the S/PDIF ring): samples[0] = left, samples[1] = right.
-static inline __attribute__((always_inline))
-void i2s_unpack_lane0(const uint32_t *raw, int32_t *samples) {
-    for (uint32_t s = 0; s < I2S_SLOTS; s++) {
-        uint32_t acc = 0;
-        for (uint32_t g = 0; g < 4; g++) acc = (acc << 8) | i2s_lane_byte(raw[s * 4 + g], 0);
-        samples[s] = (int32_t)acc;
-    }
-}
-
 // The inverse (what the receive PIO produces from given samples). Host tests only.
 static inline void i2s_pack_frame(const int32_t *samples, uint32_t *raw) {
     for (uint32_t s = 0; s < I2S_SLOTS; s++) {

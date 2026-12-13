@@ -10,15 +10,7 @@ mixer_state_t mixer;
 const char *const mixer_out_names[N_OUT] = { "fl", "fr", "c", "lfe", "sl", "sr" };
 const char *const mixer_out_labels[N_OUT] = { "Front L", "Front R", "Centre", "LFE", "Surround L", "Surround R" };
 bool mixer_in_present[N_IN];
-bool mixer_clock_mute;
-static uint32_t mixer_fs = AUDIO_FS;
-
-void mixer_set_fs(uint32_t fs) {
-    if (fs < 8000u || fs > 192000u) fs = AUDIO_FS;
-    if (fs == mixer_fs) return;
-    mixer_fs = fs;
-    mixer_apply();
-}
+static const uint32_t mixer_fs = AUDIO_FS;
 
 static uint32_t ms_to_frames(float ms, uint32_t max_frames) {
     if (!(ms > 0.0f)) return 0;
@@ -83,12 +75,12 @@ void mixer_defaults(mixer_state_t *m) {
 void mixer_apply(void) {
     for (int i = 0; i < (int)N_IN; i++) {
         const mix_input_t *in = &mixer.in[i];
-        // S/PDIF only while its receiver is the clock master: otherwise its data
-        // line is not in step with the clocks.
+        // The digital input only while it plays (spdif.c): otherwise it is silent
+        // anyway, and its meter should not show stray samples.
         bool off = in->mute || (i == (int)IN_SPDIF && !mixer_in_present[i]);
         engine_params.in_gain[i] = off ? 0.0f : mixer_db_to_lin(in->gain_db);
     }
-    engine_params.master = mixer.out.mute || mixer_clock_mute ? 0.0f : mixer_db_to_lin(mixer.out.gain_db);
+    engine_params.master = mixer.out.mute ? 0.0f : mixer_db_to_lin(mixer.out.gain_db);
     engine_params.out_ceil = mixer.out.limit_db < 0.0f ? mixer_db_to_lin(mixer.out.limit_db) : 0.0f;
     for (int c = 0; c < (int)N_OUT; c++)
         engine_params.out_trim[c] = mixer_db_to_lin(mixer_clamp(mixer.out.trim_db[c], TRIM_MIN_DB, TRIM_MAX_DB));

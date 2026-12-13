@@ -10,7 +10,7 @@
 //   - System Audio Mode: the TV mutes its speakers and sends its remote's volume
 //     and mute keys here; the mixer reports its master level back for the TV's OSD
 //   - ARC: starts and stops the TV's Audio Return Channel, and tells the TV it
-//     accepts only 2-channel PCM (the DIR9001 decodes nothing else)
+//     accepts 2-channel PCM and Dolby Digital (Short Audio Descriptors)
 #pragma once
 
 #include <stdint.h>

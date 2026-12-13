@@ -17,10 +17,18 @@ Checks: RX captures every sample of every line exactly, frame-aligned (decoded
 with an independent bit-level reference of the raw word layout); TX produces
 streams a converter (sampling on BCK rising edges) decodes exactly, with
 adequate set-up and hold around each rising edge.
+
+Also the digital input receiver (biphase mark, one bit per unit interval), with
+the per-rate settings read from i2s.c: every rate at +-1000 ppm with random
+edge jitter and pulse-width distortion, started at a random point; and the
+settings the input manager hunts with decoding their neighbours (44.1 -> 48,
+88.2 -> 96 kHz).
 """
+import bisect
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 
@@ -374,6 +382,137 @@ def test_tx(dump, fs_mode, phase0):
     return setup_ns, hold_ns
 
 
+
+# ---------------------------------------------------------------------------
+# Digital input receiver (biphase mark)
+# ---------------------------------------------------------------------------
+SP_WRAP_BOTTOM, SP_WRAP_TOP = 11, 0          # i2s.c: sm_config_set_wrap(off, off + 11)
+
+
+def sp_settings():
+    """Per-rate (P, clock divider) from i2s.c, so the simulation runs what the firmware sets."""
+    src = open(os.path.join(HERE, "..", "src", "i2s.c")).read()
+    hz = [int(v) for v in re.search(r"sp_rate_hz\[SP_RATES\] = \{([^}]*)\}", src).group(1).split(",")]
+    p = [int(v) for v in re.search(r"sp_p\[SP_RATES\] = \{([^}]*)\}", src).group(1).split(",")]
+    d = [int(v) for v in re.search(r"sp_div256\[SP_RATES\] = \{([^}]*)\}", src).group(1).split(",")]
+    return {f: (pp, dd / 256.0) for f, pp, dd in zip(hz, p, d)}
+
+
+def sp_subframe(pre, data28, last):
+    pat = {"B": "11101000", "M": "11100010", "W": "11100100"}[pre]
+    ui = [int(c) ^ last for c in pat]             # the preamble starts with a transition
+    lvl = ui[-1]
+    for b in data28:
+        lvl ^= 1
+        ui.append(lvl)
+        if b:
+            lvl ^= 1
+        ui.append(lvl)
+    return ui
+
+
+def sp_stream(nframes):
+    ui, last = [], 0
+    for f in range(nframes):
+        for ch in range(2):
+            pre = "W" if ch else ("B" if f % 192 == 0 else "M")
+            a = random.getrandbits(24)
+            d = [(a >> i) & 1 for i in range(24)] + [0, 0, random.getrandbits(1)]
+            d.append(sum(d) & 1)
+            s = sp_subframe(pre, d, last)
+            last = s[-1]
+            ui += s
+    return ui
+
+
+def sp_run(prog, ui, fs, p, div, jitter, pwd, start):
+    """Bits the receiver pushes for the line levels ui[] at rate fs. Each edge
+    moves by up to +-jitter UI; rising edges arrive pwd UI late."""
+    T = 1.0 / (128 * fs)
+    n = len(ui)
+    tb = [0.0]
+    for i in range(1, n + 1):
+        e = (i + random.uniform(-jitter, jitter)) * T
+        if i < n and ui[i] == 1:
+            e += pwd * T
+        tb.append(e)
+
+    def level(t):
+        i = bisect.bisect_right(tb, t) - 1
+        return ui[min(max(i, 0), n - 1)]
+
+    pc, y, x, osr, bits, delay = 0, 0, p - 1, p, [], 0
+    c, total = start, int(n * T * SYS_HZ / div)
+    while c < total:
+        vis = level((int(c * div) - SYNC_CYCLES) / SYS_HZ)
+        if delay:
+            delay -= 1
+            c += 1
+            continue
+        w = prog[pc]
+        op, d = w >> 13, (w >> 8) & 31
+        nxt = SP_WRAP_TOP if pc == SP_WRAP_BOTTOM else (pc + 1) % len(prog)
+        if op == 0:                                   # JMP
+            cond, addr = (w >> 5) & 7, w & 31
+            if cond == 0:
+                take = True
+            elif cond == 4:                           # y--
+                take = y != 0
+                y = (y - 1) & 0xFFFFFFFF
+            elif cond == 6:                           # pin
+                take = vis == 1
+            else:
+                raise ValueError(f"jmp cond {cond}")
+            pc = addr if take else nxt
+        elif op == 2:                                 # IN osr / null, 1
+            src = (w >> 5) & 7
+            assert src in (7, 3) and (w & 31) == 1, w
+            bits.append(osr & 1 if src == 7 else 0)
+            pc = nxt
+        elif op == 5:                                 # MOV y, osr / x
+            assert (w >> 5) & 7 == 2, w
+            y = osr if (w & 7) == 7 else x
+            pc = nxt
+        else:
+            raise ValueError(f"opcode {op}")
+        delay = d
+        c += 1
+    return bits
+
+
+def sp_ok(ui, bits):
+    """The pushed bits are ui[] exactly, from some point on (after settling)."""
+    probe = bits[100:400]
+    for off in range(0, 700):
+        if ui[off:off + len(probe)] == probe:
+            o = off - 100
+            return all(bits[i] == ui[o + i] for i in range(100, len(bits)) if 0 <= o + i < len(ui))
+    return False
+
+
+def test_spdif(dump):
+    prog = dump["spdif"]
+    st = sp_settings()
+    ui = sp_stream(24)
+    worst = []
+    for fs, (p, div) in sorted(st.items()):
+        fast = fs > 48000
+        jit, pwd = (0.06, 0.1) if fast else (0.15, 0.3)
+        for ppm in (-1000, 1000):
+            # Random edge jitter, then pulse-width distortion either way (each alone:
+            # together their worst cases add).
+            for j, w in ((jit, 0.0), (0.0, pwd), (0.0, -pwd)):
+                bits = sp_run(prog, ui, fs * (1 + ppm * 1e-6), p, div, j, w, random.randint(0, 500))
+                check(sp_ok(ui, bits), f"spdif rx {fs} Hz {ppm:+d} ppm, jitter {j} UI, width {w:+} UI")
+        worst.append(f"{fs // 1000 if fs % 1000 == 0 else fs / 1000} kHz +-{jit}/{pwd}")
+    for set_fs, sig_fs in ((44100, 48000), (88200, 96000)):
+        p, div = st[set_fs]
+        bits = sp_run(prog, ui, sig_fs, p, div, 0.05, 0.0, random.randint(0, 500))
+        check(sp_ok(ui, bits), f"spdif rx: the {set_fs} Hz setting does not decode {sig_fs} Hz")
+    print("S/PDIF receiver: exact at every rate, +-1000 ppm, with jitter / width distortion (UI): " + ", ".join(worst) +
+          "; 44.1 setting decodes 48 kHz, 88.2 decodes 96 kHz")
+
+
 def main():
     random.seed(1234)
     dump_exe = os.path.join(HERE, "pio_dump")
@@ -395,6 +534,7 @@ def main():
         print(f"I2S 64fs, 4 lines in / 1 out: rx exact x5 (min sample margin {min(margins):.1f} ns), "
               f"rx recovers after lost BCK edge, tx exact x5 "
               f"(min set-up {min(t[0] for t in th):.1f} ns, hold {min(t[1] for t in th):.1f} ns)")
+    test_spdif(dump)
     print("\nALL PIO SIMULATION TESTS PASSED" if not failures else f"\n{failures} FAILURE(S)")
     return 1 if failures else 0
 
