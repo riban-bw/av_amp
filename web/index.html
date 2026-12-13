@@ -181,7 +181,7 @@ function buildMaster(){
   const lim=choice("Output limit: protects the speaker amplifier",
     [0,-1,-3,-6,-10,-12,-20].map(v=>[v,v?("limit "+v+" dBFS"):"no limit"]),Math.round(o.limit||0),
     v=>cmd("out limit "+(+v?v:"off")));
-  const pl=choice("Pro Logic: decode stereo to centre and surround (auto: Dolby Surround marked Dolby Digital 2.0)",
+  const pl=choice("Pro Logic: decode the TV input to centre and surround (auto: Dolby Surround marked Dolby Digital 2.0)",
     [["off","Pro Logic off"],["auto","Pro Logic auto"],["on","Pro Logic on"]],o.prologic||"auto",v=>cmd("prologic "+v));
   box.append(el("div",{class:"row"+(S.sel===0?" sel":"")},[el("span",{class:"name"},"Master"),stereo(f,"mo"),f.db,
     toggle("m","M",o.mute,on=>cmd("out mute "+(on?"on":"off"))),el("div",{class:"opts"},[lim,pl])]));

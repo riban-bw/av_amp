@@ -80,8 +80,9 @@ python3 tools/make_design_doc.py   # render DESIGN.md and the docs landing page 
 * Lip-sync: `delay lipsync 80` delays Dolby Digital from the digital input (0–250 ms) to match the TV picture; PCM is not delayed. Also on
   the front panel (Menu → Delay) and the web page.
 * Pro Logic: `prologic auto` (default) decodes Dolby Digital 2.0 marked as Dolby Surround to
-  left, centre, right and surround; `prologic on` decodes every stereo source (TV PCM, lines, USB);
-  `prologic off` keeps stereo as stereo. Also Menu → Output and the web page.
+  left, centre, right and surround; `prologic on` also decodes the TV input's PCM (S/PDIF, HDMI)
+  and analogue sound; `prologic off` keeps stereo as stereo. Only the TV input is ever decoded: the
+  line inputs and USB stay in the front pair. Also Menu → Output and the web page.
 * Dolby Digital: `ac3` shows the stream (mode such as 3/2.1, bit rate, errors, decoder load);
   `ac3 drc off` turns off its dynamic range compression.
 * USB: `usbcfg` shows the format; `usbcfg 2 2 24` is stereo record and playback at 24-bit,

@@ -710,7 +710,7 @@ static const char help_text[] =
     "  select <n|spdif|usb>|next|prev|master                       (IR selection)\n"
     "  spdif                                                       (TV input: source, ARC, optical)\n"
     "  ac3 [drc on|off]                                            (Dolby Digital decoder)\n"
-    "  prologic [off|auto|on]               (stereo to L/C/R + surround; auto: Dolby Surround marked Dolby Digital 2.0)\n"
+    "  prologic [off|auto|on]               (TV input to L/C/R + surround; auto: Dolby Surround marked Dolby Digital 2.0)\n"
     "  hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]            (TV control)\n"
     "  hw                                                           (clock, ADC count)\n"
     "  usbcfg [<rec 0|2> <play 0|2> [16|24]]                       (USB audio; re-enumerates)\n"

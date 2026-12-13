@@ -334,10 +334,12 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
     bool ac3_busy = engine_ac3.play != AC3_IDLE || ac3_wr != ac3_rd || iec_queued(&iec);
     sp_block(ac3_busy);
     bool ac3_on = ac3_take_block();
-    // Pro Logic: the stereo mix, or Dolby Digital 2/0 (never discrete channels).
+    // Pro Logic: the TV input only (PCM, analogue or Dolby Digital 2/0; never
+    // discrete channels), never the line inputs or USB.
     uint8_t plm = engine_params.pl_mode;
     bool dd20 = ac3_on && engine_ac3.acmod == 2;
-    bool pl_want = plm == PL_MODE_ON ? (!ac3_on || dd20)
+    bool tv_live = ac3_on || sp_on || (HAVE_TV_ANALOGUE && engine_params.tv_analog);
+    bool pl_want = plm == PL_MODE_ON ? tv_live && (!ac3_on || dd20)
                  : plm == PL_MODE_AUTO && dd20 && engine_ac3.dsurmod == 2;
     if (ac3_on && !dd20 && !pl.idle) pl_clear(&pl);   // discrete channels: out at once, not faded
     bool pl_run = pl_block_begin(&pl, pl_want, BLOCK_FRAMES);
@@ -376,7 +378,7 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
         uint32_t fr = rx_blk * BLOCK_FRAMES + f;
         i2s_unpack_frame(&i2s_rx_ring[fr * RX_WORDS_PER_FRAME], hw_in);
 
-        float mix[N_OUT];
+        float mix[N_OUT], tvl = 0.0f, tvr = 0.0f;   // tvl, tvr: the TV input's share of the front pair
         mix[OUT_FL] = mix[OUT_FR] = 0.0f;
         for (uint32_t i = 0; i < N_IN; i++) {
             cur_in[i] += in_d[i];
@@ -395,6 +397,8 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
                 l += (float)hw_in[2u * ADC_TV] * ga;
                 r += (float)hw_in[2u * ADC_TV + 1u] * ga;
 #endif
+                tvl = l;
+                tvr = r;
             } else if (play_ch) {
                 l = (float)usb_play_blk[f * 2] * g;
                 r = (float)usb_play_blk[f * 2 + 1] * g;
@@ -413,6 +417,8 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
                 float v = a[c] * g;
                 if (c >= OUT_C) mix[c] = v; else mix[c] += v;
             }
+            tvl += a[OUT_FL] * g;
+            tvr += a[OUT_FR] * g;
             float lfe = absf(a[OUT_LFE] * g), cc = absf(a[OUT_C] * g);
             pk_in[IN_TV][0] = maxf(pk_in[IN_TV][0],
                                      maxf(maxf(absf(a[OUT_FL] * g), absf(a[OUT_SL] * g)), maxf(cc, lfe)));
@@ -434,7 +440,19 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
         }
 
         // Pro Logic, after the record downmix: the computer records the stereo itself.
-        if (pl_run) pl_frame(&pl, mix, OUT_FL, OUT_FR, OUT_C, OUT_SL, OUT_SR);
+        // It decodes the TV input alone; the other inputs stay in the front pair.
+        if (pl_run) {
+            float t[N_OUT];
+            t[OUT_FL] = tvl;
+            t[OUT_FR] = tvr;
+            t[OUT_C] = t[OUT_SL] = t[OUT_SR] = 0.0f;
+            pl_frame(&pl, t, OUT_FL, OUT_FR, OUT_C, OUT_SL, OUT_SR);
+            mix[OUT_FL] += t[OUT_FL] - tvl;
+            mix[OUT_FR] += t[OUT_FR] - tvr;
+            mix[OUT_C] += t[OUT_C];
+            mix[OUT_SL] += t[OUT_SL];
+            mix[OUT_SR] += t[OUT_SR];
+        }
 
         // DACs: master x trim, through the output ceiling (speaker protection),
         // then each output's delay line.

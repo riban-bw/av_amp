@@ -23,7 +23,7 @@ The number of ADC boards (0–4) is a build setting (`cmake -DAMP_ADCS=n`, defau
 | Level control | Gain (−80…+24 dB) and mute per input; master level (−80…+12 dB), mute and output limit. All changes are smoothed (no zipper noise). |
 | One clock for everything | **The Pico is the only master** (clk_sys 153.6 MHz = 3200 fs; PIO makes SCKI 256 fs, BCK 64 fs, LRCK at 48 kHz) for every converter. All converters are slaves. The digital input keeps its own clock and is resampled (§3.8). |
 | Speakers | Three TPA3116D2 stereo amplifier modules (front, centre + LFE, surround), each fed from its DAC's output sockets. Their CS pins (the chip's MUTE) are held high until about 1 s after the 24 V supply is good and pulled high as soon as it falls, so no speaker relay is needed. The output limit (default −3 dBFS) keeps them out of clipping. |
-| Pro Logic | A matrix decoder on core 1 steers the stereo mix to L, C, R and a mono surround (§3.9). Auto (default) decodes Dolby Digital 2.0 marked Dolby Surround encoded; on decodes any stereo; off leaves stereo alone. Discrete multichannel Dolby Digital is never matrixed. |
+| Pro Logic | A matrix decoder on core 1 steers the TV input's stereo to L, C, R and a mono surround (§3.9); the line inputs and USB are never decoded. Auto (default) decodes Dolby Digital 2.0 marked Dolby Surround encoded; on also decodes the TV's PCM and analogue sound; off leaves stereo alone. Discrete multichannel Dolby Digital is never matrixed. |
 | Delays | Lip-sync for Dolby Digital from the digital input, 0–250 ms (held while still compressed; PCM is not delayed). Per-output delay 0–20 ms in 0.1 ms steps for speaker distance. |
 | Digital input | HDMI ARC (pin 14, through a self-biased 74HCU04 receiver) on GP13 and an optical TOSLINK receiver on GP10. A PIO machine per line recovers the biphase-mark bits; core 1 decodes the frames and an adaptive resampler converts them to 48 kHz. Which plays: see TV input. 32–96 kHz, PCM or Dolby Digital. |
 | TV input | Input 1 takes the TV's sound from optical S/PDIF, HDMI ARC or analogue (ADC 1): a setting (`in tv source auto|spdif|hdmi|analogue`, default auto). Auto plays the first with a signal of S/PDIF, HDMI, analogue (analogue has no signal detection: it is the fallback); a chosen source plays only while it has a signal. In auto, analogue keeps playing while a digital input that has just appeared is measured, then the engine cross-fades to it over 20 ms. |
@@ -243,7 +243,10 @@ the last change (`save` on the console forces it), so the menu has no Save entry
 `mixer.c` and `control.c` unchanged to WebAssembly with plain clang (a small
 libc and stand-ins for flash, USB, WiFi and I²S are in `emu/`). The output is
 one page, `docs/emulator/index.html`, with simulated test signals and the
-backlight level shown as screen brightness.
+backlight level shown as screen brightness. Its simulated hardware includes a
+Dolby Surround encoded programme on the TV's analogue input: with Pro Logic
+on, the meters show it steered to the centre and surrounds while the line
+inputs stay in the front pair.
 
 ### 2.7 Power and speaker outputs
 
@@ -427,8 +430,10 @@ JSON carries `"wireless": false`. The settings layout is the same on both boards
   the decoded channels, × its gain, are added: FL/FR to the front sums, C, LFE, SL,
   SR on their own. Then the record downmix (`L = FL + 0.707 (C + SL)`,
   `R = FR + 0.707 (C + SR)`, × master × fade, LFE dropped) goes to USB record,
-  then Pro Logic (§3.9), if it is running, decodes the front pair to FL, FR, C,
-  SL and SR (so the computer records the undecoded stereo), and each output ×
+  then Pro Logic (§3.9), if it is running, decodes the TV input's share of the
+  front pair to FL, FR, C, SL and SR and adds it back to the other inputs' (so
+  the lines and USB stay stereo, and the computer records the undecoded
+  stereo), and each output ×
   master × its trim × fade goes through the output limit and its delay line to
   its DAC.
 * **USB mute** (`usb_mute`, set by core 0 if the clocks were ever at neither 44.1 nor 48 kHz; they no longer are):
@@ -650,9 +655,13 @@ delays.
   low-pass, 20 ms delay (front leakage then arrives after the front sound),
   −3 dB to each surround speaker. The surround's Dolby B-type noise reduction
   is not decoded. The per-output delays add to the 20 ms.
+* **What it decodes.** The TV input alone (digital PCM, Dolby Digital 2/0 or
+  the analogue input, as the TV source plays them); the line inputs and USB
+  are added to the front pair after it, undecoded.
 * **When it runs.** Off: never. Auto: Dolby Digital 2/0 whose `dsurmod` is 2
-  (Dolby Surround encoded); PCM carries no such mark. On: any stereo, and
-  Dolby Digital 2/0. Never when Dolby Digital carries discrete channels (the
+  (Dolby Surround encoded); PCM and analogue carry no such mark. On: whatever
+  the TV input plays, PCM, analogue or Dolby Digital 2/0; not while it plays
+  nothing. Never when Dolby Digital carries discrete channels (the
   decoder fades out when the mode changes). It fades in and out over 50 ms;
   when out it is skipped and its state cleared, so stereo is bit-exact.
 * **LFE** is not fed (Pro Logic has no LFE, and there is no bass management).
@@ -671,7 +680,7 @@ delays.
 | Output delay | 6 | 0…20 ms each, 0.1 ms steps (speaker distance) |
 | Lip-sync | 1 (Dolby Digital from the digital input) | 0…250 ms, 10 ms steps |
 | Dolby Digital | — | dynamic range control on/off |
-| Pro Logic | 1 (the stereo mix) | off, auto, on |
+| Pro Logic | 1 (the TV input) | off, auto, on |
 
 * **Defaults**: inputs "TV" (source auto), "Line 1"–"Line n" and "USB" at 0 dB; master
   −10 dB; limit −3 dBFS; trims 0 dB; delays 0; Dolby DRC on; Pro Logic auto; CEC and ARC on.
@@ -922,7 +931,7 @@ Done already (no hardware needed):
 | Receive unpacking | 2000 random frames: pack and unpack match a bit-by-bit reference of the 4-line word layout. |
 | USB descriptors | All 6 layouts: descriptor chain walks cleanly; lengths, interface numbering, endpoint sizes and the TinyUSB audio-function length consistent. |
 | CEC (`test/test_cec.c`) | Bit layer on a simulated open-drain wire with per-node interrupt latency: directed frames ACKed, unanswered frames retried then NACKed, broadcasts, polls (own address not self-ACKed), 16-byte frames, simultaneous starts resolved by arbitration. Protocol: address claim, every message above, volume and mute keys, rate-limited reports, TV standby (amplifier stays on, power status "on", power keys ignored), ARC start/stop/refusal/retries, address taken, unplug. Full stack over the wire (claim, ARC, system audio, a volume key). EDID parsing with checksums. |
-| Engine (`test/test_engine.c`) | Unity L/R bit-exact through the raw rings; per-side summing; master gain; mute; clipping; output limit (and USB record unlimited); smooth gain and master-mute changes; USB playback as the last input and the mix on USB record; underruns and overruns; L/R meters; USB off and reconfigure; the digital input as input 1, biphase-mark encoded into its receiver ring: bit-exact through the resampler at 48 kHz, gain, off, no input selected, switching input; 44.1 kHz at +120 ppm measured as 44100, correction +120 ppm, a 1 kHz tone at its level with 78 dB SNR over 100 ms; the signal stopping and returning; USB mute (playback flushed, record zeros, the digital input still playing); stereo only on the front pair, per-output trims; per-output delay exact per channel; the digital input's PCM latency fixed (24 frames) whatever the lip-sync setting. |
+| Engine (`test/test_engine.c`) | Unity L/R bit-exact through the raw rings; per-side summing; master gain; mute; clipping; output limit (and USB record unlimited); smooth gain and master-mute changes; USB playback as the last input and the mix on USB record; underruns and overruns; L/R meters; USB off and reconfigure; the digital input as input 1, biphase-mark encoded into its receiver ring: bit-exact through the resampler at 48 kHz, gain, off, no input selected, switching input; 44.1 kHz at +120 ppm measured as 44100, correction +120 ppm, a 1 kHz tone at its level with 78 dB SNR over 100 ms; the signal stopping and returning; USB mute (playback flushed, record zeros, the digital input still playing); stereo only on the front pair, per-output trims; per-output delay exact per channel; the digital input's PCM latency fixed (24 frames) whatever the lip-sync setting; Pro Logic on decodes a centred tone on the TV's analogue input to the centre while a centred tone on Line 1 stays in L/R and USB record stays undecoded, auto leaves analogue alone, and with the TV input playing nothing a line input is not decoded. |
 | S/PDIF decoder (`test/test_spdif.c`) | Frames encoded bit by bit (both polarities, random start, junk before the stream): every sample exact; nothing delivered from noise; a parity error holds the previous sample and is counted; recovery after corrupted words and a stuck line. |
 | Resampler (`test/test_asrc.c`) | Tables: every phase sums to 1, mirrored half matches. Sources at 32, 44.1, 48, 88.2 (halfband) and 96 kHz, −400…+150 ppm, arriving in uneven chunks: ratio within 0.2 ppm, buffer within ±1.6 frames, tones at 1, 10 and 15 kHz: residual ≤ −85 / −70 dB, gain within 0.05 dB. |
 | Panel input | Encoder decoding with contact bounce; key ladder with 5 % resistors. |

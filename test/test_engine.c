@@ -806,22 +806,31 @@ static void test_out_delay(void) {
 // ---------------------------------------------------------------------------
 // Pro Logic in the engine
 // ---------------------------------------------------------------------------
+// TV analogue (ADC 1) and Line 1 (ADC 2): 1 kHz and 700 Hz, both centred, at
+// amplitude 2^20 / 2^23 (-18 dBFS). 48 kHz / 1 kHz = 48 frames: the 64-frame
+// ring holds no whole period, so refill it each block from the running count.
+static uint32_t pl_n0;
+static void pl_fill_block(uint32_t b) {
+    for (uint32_t f = 0; f < BLOCK_FRAMES; f++, pl_n0++) {
+        int32_t tv = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * pl_n0 / AUDIO_FS)));
+        int32_t ln = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 700.0 * pl_n0 / AUDIO_FS)));
+        *rx_ch(b * BLOCK_FRAMES + f, ADC_TV, 0) = *rx_ch(b * BLOCK_FRAMES + f, ADC_TV, 1) = tv;
+        *rx_ch(b * BLOCK_FRAMES + f, ADC_LINE0, 0) = *rx_ch(b * BLOCK_FRAMES + f, ADC_LINE0, 1) = ln;
+    }
+}
+
 static void test_prologic_pcm(void) {
-    printf("Pro Logic on: a centre-panned line input plays from the centre; record stays stereo\n");
+    printf("Pro Logic on: the TV's analogue centre plays from the centre; Line 1 stays in L/R; record stays stereo\n");
     reset_params();
+    engine_params.sp_src = 0;                  // no digital input: the TV plays its analogue input
+    engine_params.tv_analog = 1;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_params.in_gain[IN_LINE0] = 1.0f;
     engine_params.pl_mode = PL_MODE_ON;
     engine_init();
-    // 1 kHz at amplitude 2^20 / 2^23 (-18 dBFS) on both sides of Line 1: a centre source.
-    // 48 kHz / 1 kHz = 48 frames: the 64-frame ring holds no whole period, so
-    // refill it each block from the running frame count.
-    uint32_t n0 = 0;
+    pl_n0 = 0;
     for (int i = 0; i < 700 + 300; i++) {
-        uint32_t b = blk_counter % RING_BLOCKS;
-        for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
-            int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
-            *rx_ch(b * BLOCK_FRAMES + f, 1, 0) = *rx_ch(b * BLOCK_FRAMES + f, 1, 1) = v;
-        }
+        pl_fill_block(blk_counter % RING_BLOCKS);
         run_blocks_drain(1);
     }
     CHECK(engine_pl_active, "Pro Logic not active");
@@ -830,10 +839,7 @@ static void test_prologic_pcm(void) {
     static float rec[2][4800];
     for (uint32_t i = 0; i < n / BLOCK_FRAMES; i++) {
         uint32_t b = blk_counter % RING_BLOCKS;
-        for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
-            int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
-            *rx_ch(b * BLOCK_FRAMES + f, 1, 0) = *rx_ch(b * BLOCK_FRAMES + f, 1, 1) = v;
-        }
+        pl_fill_block(b);
         run_blocks(1);
         int32_t r[BLOCK_FRAMES * 2];
         spsc_read(&usb_rec_ring, r, BLOCK_FRAMES * 2);
@@ -847,28 +853,39 @@ static void test_prologic_pcm(void) {
     double c = tone_amp(cap[OUT_C], 0, n, 1000), l = tone_amp(cap[OUT_FL], 0, n, 1000),
            r = tone_amp(cap[OUT_FR], 0, n, 1000), sl = tone_amp(cap[OUT_SL], 0, n, 1000),
            lfe = tone_amp(cap[OUT_LFE], 0, n, 1000);
-    printf("  C %.4f (want %.4f), L %.6f R %.6f SL %.6f LFE %.6f\n", c, in * 2 * PL_K, l, r, sl, lfe);
+    printf("  TV: C %.4f (want %.4f), L %.6f R %.6f SL %.6f LFE %.6f\n", c, in * 2 * PL_K, l, r, sl, lfe);
     CHECK(fabs(c - in * 2 * PL_K) < 0.003, "C %.4f", c);
     CHECK(l < c * 0.01 && r < c * 0.01 && sl < c * 0.01 && lfe == 0.0, "leak L %.6f R %.6f SL %.6f LFE %.6f", l, r, sl, lfe);
+    double ll = tone_amp(cap[OUT_FL], 0, n, 700), lr = tone_amp(cap[OUT_FR], 0, n, 700),
+           lc = tone_amp(cap[OUT_C], 0, n, 700), ls = tone_amp(cap[OUT_SL], 0, n, 700);
+    printf("  Line 1: L %.4f R %.4f (want %.4f), C %.6f SL %.6f\n", ll, lr, in, lc, ls);
+    CHECK(fabs(ll - in) < 0.002 && fabs(lr - in) < 0.002, "Line 1 L %.4f R %.4f", ll, lr);
+    CHECK(lc < in * 0.001 && ls < in * 0.001, "Line 1 decoded: C %.6f SL %.6f", lc, ls);
     double rl = tone_amp(rec[0], 0, n, 1000), rr = tone_amp(rec[1], 0, n, 1000);
     CHECK(fabs(rl - in) < 0.002 && fabs(rr - in) < 0.002, "record %.4f %.4f (want %.4f: undecoded)", rl, rr, in);
 
-    printf("Pro Logic auto: PCM is never decoded\n");
+    printf("Pro Logic auto: PCM and analogue are never decoded\n");
     engine_params.pl_mode = PL_MODE_AUTO;
     for (int i = 0; i < 300; i++) {
-        uint32_t b = blk_counter % RING_BLOCKS;
-        for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
-            int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
-            *rx_ch(b * BLOCK_FRAMES + f, 1, 0) = *rx_ch(b * BLOCK_FRAMES + f, 1, 1) = v;
-        }
+        pl_fill_block(blk_counter % RING_BLOCKS);
         run_blocks_drain(1);
     }
-    CHECK(!engine_pl_active, "active on PCM in auto");
+    CHECK(!engine_pl_active, "active on analogue in auto");
     CHECK(tx_out(5, OUT_C) == 0 && tx_out(5, OUT_SL) == 0, "C/SL not silent after fading out");
     CHECK(pl.idle, "decoder still running");
+
+    printf("Pro Logic on, the TV input playing nothing: Line 1 alone is not decoded\n");
+    engine_params.pl_mode = PL_MODE_ON;
+    engine_params.tv_analog = 0;
+    for (int i = 0; i < 300; i++) {
+        pl_fill_block(blk_counter % RING_BLOCKS);
+        run_blocks_drain(1);
+    }
+    CHECK(!engine_pl_active, "active with no TV source");
+    CHECK(tx_out(5, OUT_C) == 0 && tx_out(5, OUT_SL) == 0, "C/SL not silent");
+    CHECK(pl.idle, "decoder running with no TV source");
 }
 
-// Dolby Digital 2/0: decoded by Pro Logic in auto only when marked Dolby Surround.
 static void prologic_ac3_case(const char *file, uint8_t mode, bool want_active) {
     bs = NULL;                       // test_lipsync freed it; each case leaks its own (a test)
     if (!load_bitstream_file(file)) {

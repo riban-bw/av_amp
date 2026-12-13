@@ -136,7 +136,7 @@ main h2 a.hl,main h3 a.hl{color:inherit;text-decoration:none}
 </tr>
 <tr>
 <td>Pro Logic</td>
-<td>A matrix decoder on core 1 steers the stereo mix to L, C, R and a mono surround (§3.9). Auto (default) decodes Dolby Digital 2.0 marked Dolby Surround encoded; on decodes any stereo; off leaves stereo alone. Discrete multichannel Dolby Digital is never matrixed.</td>
+<td>A matrix decoder on core 1 steers the TV input's stereo to L, C, R and a mono surround (§3.9); the line inputs and USB are never decoded. Auto (default) decodes Dolby Digital 2.0 marked Dolby Surround encoded; on also decodes the TV's PCM and analogue sound; off leaves stereo alone. Discrete multichannel Dolby Digital is never matrixed.</td>
 </tr>
 <tr>
 <td>Delays</td>
@@ -524,7 +524,10 @@ the last change (<code>save</code> on the console forces it), so the menu has no
 <code>mixer.c</code> and <code>control.c</code> unchanged to WebAssembly with plain clang (a small
 libc and stand-ins for flash, USB, WiFi and I²S are in <code>emu/</code>). The output is
 one page, <code>docs/emulator/index.html</code>, with simulated test signals and the
-backlight level shown as screen brightness.</p>
+backlight level shown as screen brightness. Its simulated hardware includes a
+Dolby Surround encoded programme on the TV's analogue input: with Pro Logic
+on, the meters show it steered to the centre and surrounds while the line
+inputs stay in the front pair.</p>
 <h3 id="27-power-and-speaker-outputs">2.7 Power and speaker outputs</h3>
 <p>One 24 V supply (9.2 A, 220 W, 4-pin KPPX plug) feeds everything through a
 10 A fuse. Three TPA3116D2 stereo amplifier modules (2 × 50 W rated; about
@@ -732,8 +735,10 @@ JSON carries <code>"wireless": false</code>. The settings layout is the same on 
   the decoded channels, × its gain, are added: FL/FR to the front sums, C, LFE, SL,
   SR on their own. Then the record downmix (<code>L = FL + 0.707 (C + SL)</code>,
   <code>R = FR + 0.707 (C + SR)</code>, × master × fade, LFE dropped) goes to USB record,
-  then Pro Logic (§3.9), if it is running, decodes the front pair to FL, FR, C,
-  SL and SR (so the computer records the undecoded stereo), and each output ×
+  then Pro Logic (§3.9), if it is running, decodes the TV input's share of the
+  front pair to FL, FR, C, SL and SR and adds it back to the other inputs' (so
+  the lines and USB stay stereo, and the computer records the undecoded
+  stereo), and each output ×
   master × its trim × fade goes through the output limit and its delay line to
   its DAC.
 * <strong>USB mute</strong> (<code>usb_mute</code>, set by core 0 if the clocks were ever at neither 44.1 nor 48 kHz; they no longer are):
@@ -949,9 +954,13 @@ delays.</p>
   low-pass, 20 ms delay (front leakage then arrives after the front sound),
   −3 dB to each surround speaker. The surround's Dolby B-type noise reduction
   is not decoded. The per-output delays add to the 20 ms.</li>
+<li><strong>What it decodes.</strong> The TV input alone (digital PCM, Dolby Digital 2/0 or
+  the analogue input, as the TV source plays them); the line inputs and USB
+  are added to the front pair after it, undecoded.</li>
 <li><strong>When it runs.</strong> Off: never. Auto: Dolby Digital 2/0 whose <code>dsurmod</code> is 2
-  (Dolby Surround encoded); PCM carries no such mark. On: any stereo, and
-  Dolby Digital 2/0. Never when Dolby Digital carries discrete channels (the
+  (Dolby Surround encoded); PCM and analogue carry no such mark. On: whatever
+  the TV input plays, PCM, analogue or Dolby Digital 2/0; not while it plays
+  nothing. Never when Dolby Digital carries discrete channels (the
   decoder fades out when the mode changes). It fades in and out over 50 ms;
   when out it is skipped and its state cleared, so stereo is bit-exact.</li>
 <li><strong>LFE</strong> is not fed (Pro Logic has no LFE, and there is no bass management).</li>
@@ -1002,7 +1011,7 @@ delays.</p>
 </tr>
 <tr>
 <td>Pro Logic</td>
-<td>1 (the stereo mix)</td>
+<td>1 (the TV input)</td>
 <td>off, auto, on</td>
 </tr>
 </tbody>
@@ -1306,7 +1315,7 @@ test/                     host tests: engine (+ Dolby Digital over IEC 61937, Pr
 </tr>
 <tr>
 <td>Engine (<code>test/test_engine.c</code>)</td>
-<td>Unity L/R bit-exact through the raw rings; per-side summing; master gain; mute; clipping; output limit (and USB record unlimited); smooth gain and master-mute changes; USB playback as the last input and the mix on USB record; underruns and overruns; L/R meters; USB off and reconfigure; the digital input as input 1, biphase-mark encoded into its receiver ring: bit-exact through the resampler at 48 kHz, gain, off, no input selected, switching input; 44.1 kHz at +120 ppm measured as 44100, correction +120 ppm, a 1 kHz tone at its level with 78 dB SNR over 100 ms; the signal stopping and returning; USB mute (playback flushed, record zeros, the digital input still playing); stereo only on the front pair, per-output trims; per-output delay exact per channel; the digital input's PCM latency fixed (24 frames) whatever the lip-sync setting.</td>
+<td>Unity L/R bit-exact through the raw rings; per-side summing; master gain; mute; clipping; output limit (and USB record unlimited); smooth gain and master-mute changes; USB playback as the last input and the mix on USB record; underruns and overruns; L/R meters; USB off and reconfigure; the digital input as input 1, biphase-mark encoded into its receiver ring: bit-exact through the resampler at 48 kHz, gain, off, no input selected, switching input; 44.1 kHz at +120 ppm measured as 44100, correction +120 ppm, a 1 kHz tone at its level with 78 dB SNR over 100 ms; the signal stopping and returning; USB mute (playback flushed, record zeros, the digital input still playing); stereo only on the front pair, per-output trims; per-output delay exact per channel; the digital input's PCM latency fixed (24 frames) whatever the lip-sync setting; Pro Logic on decodes a centred tone on the TV's analogue input to the centre while a centred tone on Line 1 stays in L/R and USB record stays undecoded, auto leaves analogue alone, and with the TV input playing nothing a line input is not decoded.</td>
 </tr>
 <tr>
 <td>S/PDIF decoder (<code>test/test_spdif.c</code>)</td>

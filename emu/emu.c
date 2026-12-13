@@ -274,6 +274,7 @@ void hw_refresh_presence(void) {
 // the mixer's 48 kHz, or the analogue input (ADC 1), chosen as spdif.c does
 // (tv_choose; a digital input plays at once here, without measuring it first).
 static bool spdif_arc = true, spdif_opt, spdif_ac3;
+static bool tv_analog_ds;   // the TV's analogue sound is Dolby Surround encoded (a matrix, so no mark to detect)
 static uint32_t spdif_fs = 48000, usb_fs = 48000;
 static uint32_t spdif_switches;
 static int spdif_src = -1;
@@ -444,6 +445,7 @@ static void simulate_audio(void) {
         return;
     }
     float e[2] = { 0.0f, 0.0f };   // uncorrelated inputs: powers add
+    float tv[2] = { 0.0f, 0.0f };  // the TV input's share of e (Pro Logic decodes only it)
     for (int i = 0; i < (int)N_IN; i++) {
         if (js_random() < 0.08f) {   // new phrase level, -30 .. -4 dBFS
             float db = -30.0f + 26.0f * js_random() - (float)(i % 5) * 2.0f;
@@ -458,6 +460,7 @@ static void simulate_audio(void) {
             float v = raw * engine_params.in_gain[i];
             engine_meters.in[i][s] = v;
             e[s] += v * v;
+            if (i == (int)IN_TV) tv[s] = v * v;
         }
     }
     // Dolby Digital: a 5.1 programme on all six outputs, at the S/PDIF input gain.
@@ -467,14 +470,27 @@ static void simulate_audio(void) {
         for (int c = 0; c < (int)N_OUT; c++)
             dd[c] = lvl[c] * (0.7f + 0.3f * js_random()) * engine_params.in_gain[IN_TV];
     }
-    // Pro Logic (on; the simulated Dolby Digital is 3/2.1, never decoded): for
-    // uncorrelated programme the passive matrix, C and S at half the L+R power,
-    // the surround at -3 dB to each side.
-    engine_pl_active = engine_params.pl_mode == PL_MODE_ON && engine_ac3.play != AC3_PLAYING;
+    // Pro Logic (on, with the TV input playing; the simulated Dolby Digital is
+    // 3/2.1, never decoded) decodes the TV input alone: the line inputs and USB
+    // stay in the front pair. Uncorrelated stereo gets the passive matrix, C and
+    // S at half the L+R power, the surround at -3 dB to each side. A Dolby
+    // Surround encoded analogue programme is steered: mostly dialogue in the
+    // centre, some ambience in the surrounds, the rest left and right.
+    engine_pl_active = engine_params.pl_mode == PL_MODE_ON && tv_play != TV_PLAY_NONE
+                    && engine_ac3.play != AC3_PLAYING;
     float pl[N_OUT] = { 0 };
     if (engine_pl_active) {
-        pl[OUT_C] = 0.5f * (e[0] + e[1]);
-        pl[OUT_SL] = pl[OUT_SR] = 0.25f * (e[0] + e[1]);
+        float t = tv[0] + tv[1];
+        if (tv_play == TV_PLAY_ANALOGUE && tv_analog_ds) {
+            float ctr = 0.45f + 0.35f * js_random();   // dialogue comes and goes
+            pl[OUT_FL] = -tv[0] * (ctr + 0.1f);
+            pl[OUT_FR] = -tv[1] * (ctr + 0.1f);
+            pl[OUT_C] = ctr * t;
+            pl[OUT_SL] = pl[OUT_SR] = 0.05f * t;
+        } else {
+            pl[OUT_C] = 0.5f * t;
+            pl[OUT_SL] = pl[OUT_SR] = 0.25f * t;
+        }
     }
     for (int c = 0; c < (int)N_OUT; c++) {
         float p = dd[c] * dd[c] + (c < 2 ? e[c] : 0.0f) + pl[c];
@@ -536,7 +552,8 @@ EXPORT("emu_exec") int emu_exec(void) {
 // Simulated hardware: 0 adc mask, 1 clock, 2 usb mounted, 3 usb streaming,
 // 4 wifi link, 5 bluetooth, 6 test signals, 7 board is a Pico 2 W, 8 TV on HDMI,
 // 9 signal on HDMI ARC, 10 digital input sample rate in Hz, 11 it carries Dolby
-// Digital 5.1, 12 USB sample rate chosen by the computer, 13 signal on optical.
+// Digital 5.1, 12 USB sample rate chosen by the computer, 13 signal on optical,
+// 14 the TV's analogue sound is Dolby Surround encoded.
 EXPORT("emu_set") void emu_set(int what, int v) {
     switch (what) {
     case 1: clock_ok = v; spdif_sim(); break;
@@ -552,6 +569,7 @@ EXPORT("emu_set") void emu_set(int what, int v) {
     case 11: spdif_ac3 = v; spdif_sim(); break;
     case 12: usb_fs = (uint32_t)v; spdif_sim(); break;
     case 13: spdif_opt = v; spdif_sim(); break;
+    case 14: tv_analog_ds = v; break;
     }
 }
 
@@ -571,6 +589,7 @@ EXPORT("emu_get") int emu_get(int what) {
     case 11: return spdif_ac3;
     case 12: return (int)usb_fs;
     case 13: return spdif_opt;
+    case 14: return tv_analog_ds;
     }
     return 0;
 }

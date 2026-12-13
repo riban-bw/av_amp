@@ -10,7 +10,8 @@
 // gain and each output's trim are applied, then the output limit; USB record
 // gets a stereo downmix (before trims, delays and limit). The S/PDIF input has
 // a lip-sync delay for Dolby Digital; each output has its own delay (speaker distance).
-// The stereo mix can be decoded by Pro Logic (prologic.h) to L/C/R and surround.
+// The TV input's stereo can be decoded by Pro Logic (prologic.h) to L/C/R and
+// surround; the line inputs and USB never are.
 //
 // Core 1 runs two contexts: the mixer in a SysTick interrupt (it checks the DMA
 // ENGINE_TICKS_PER_BLOCK times per block and processes each completed block),
@@ -22,9 +23,10 @@
 #include "board_config.h"
 #include "spsc.h"
 
-// Pro Logic decoding of the stereo mix. Auto: only Dolby Digital 2/0 marked
-// Dolby Surround encoded (PCM carries no such mark); on: any stereo (and
-// Dolby Digital 2/0); never discrete multichannel Dolby Digital.
+// Pro Logic decoding of the TV input. Auto: only Dolby Digital 2/0 marked
+// Dolby Surround encoded (PCM and analogue carry no such mark); on: whatever
+// the TV input plays, PCM, analogue or Dolby Digital 2/0; never discrete
+// multichannel Dolby Digital.
 typedef enum { PL_MODE_OFF, PL_MODE_AUTO, PL_MODE_ON } engine_pl_mode_t;
 
 // Linear targets, written by core 0 and smoothed by core 1.
