@@ -275,11 +275,11 @@ size_t control_state_json(char *buf, size_t cap) {
     spdif_status(&sp);
     sb_printf(&s, "\"spdif\":{\"state\":\"%s\",\"src\":\"%s\",\"arc\":%s,\"optical\":%s,\"fs\":%lu,"
                   "\"ppm\":%.1f,\"errors\":%lu,\"usb_ok\":%s},"
-                  "\"hdmi\":{\"cec\":%s,\"arc_en\":%s,\"tv\":%s,\"pa\":\"%s\",\"pa_auto\":%s,"
+                  "\"hdmi\":{\"cec\":%s,\"arc_en\":%s,\"tv\":%s,\"hpd\":%s,\"pa\":\"%s\",\"pa_auto\":%s,"
                   "\"edid\":%s,\"la\":%u,\"arc\":%s,\"arc_refused\":%s,\"sam\":%s},",
               spdif_state_name(sp.state), spdif_src_name(sp.src), b2s(sp.signal[SP_ARC]), b2s(sp.signal[SP_OPT]),
               (unsigned long)sp.fs, (double)sp.ppm, (unsigned long)sp.errors, b2s(u->ok),
-              b2s(settings.cec_enabled), b2s(settings.cec_arc), b2s(h.tv), pa, b2s(settings.cec_pa == 0),
+              b2s(settings.cec_enabled), b2s(settings.cec_arc), b2s(h.tv), b2s(h.hpd), pa, b2s(settings.cec_pa == 0),
               b2s(h.pa_from_edid), h.la, b2s(h.arc), b2s(h.arc_refused), b2s(h.sam));
     sb_printf(&s, "\"usbcfg\":{\"rec\":%u,\"play\":%u,\"bits\":%u},"
                   "\"hw\":{\"adcs\":%u,\"clock\":%s},"
@@ -661,10 +661,10 @@ static bool cmd_hdmi(args_t *a, sb_t *s) {
     char pa[16];
     cec_pa_str(h.pa, pa, sizeof pa);
     static const char *const pw[] = { "on", "standby", "waking", "going to standby" };
-    sb_printf(s, "ok cec=%s arc=%s tv=%s pa=%s%s la=%u arc_link=%s system_audio=%s tv_power=%s "
+    sb_printf(s, "ok cec=%s arc=%s tv=%s hotplug=%s pa=%s%s la=%u arc_link=%s system_audio=%s tv_power=%s "
                  "rx=%lu tx=%lu fail=%lu err=%lu",
               settings.cec_enabled ? "on" : "off", settings.cec_arc ? "on" : "off",
-              h.tv ? "connected" : "none", pa,
+              h.tv ? "connected" : "none", h.hpd ? "high" : "low", pa,
               h.pa == 0xFFFFu ? "" : (settings.cec_pa ? "(set)" : (h.pa_from_edid ? "(edid)" : "(guess)")),
               h.la, h.arc ? "on" : (h.arc_refused ? "refused" : "off"), h.sam ? "on" : "off",
               h.tv_power < 4 ? pw[h.tv_power] : "unknown",

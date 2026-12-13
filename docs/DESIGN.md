@@ -133,10 +133,10 @@ Full wiring diagrams, connector pinouts and the BOM are in
 | GP9 | SCKI out, 12.288 MHz (PIO2), through R23 to U2 A1–A4 |
 | GP10 | Optical S/PDIF in: the TOSLINK receiver M7's output through R38 33 Ω (PIO0 SM1) |
 | GP11 | HDMI CEC (pin 13), open drain through 100 Ω; 27 kΩ pull-up to 3.3 V through a Schottky |
-| GP12 | DAC 3 data line, surround L/R (through 33 Ω). Was HDMI hot plug: the TV is now detected over DDC |
+| GP12 | DAC 3 data line, surround L/R (through 33 Ω) |
 | GP13 | HDMI ARC in: the ARC receiver U5's output through R37 33 Ω (PIO0 SM2) |
 | GP14 / GP15 | BCK / LRCK out (PIO2 side-set) through R24 / R25 to U2, U3; read back by the I²S machines |
-| GP16 | Free |
+| GP16 | HDMI hot plug (pin 19) through R31 15 kΩ / R32 22 kΩ (5 V → 3.0 V) |
 | GP17 | DAC 2 data line, centre (left slot) / LFE (right slot) (through 33 Ω) |
 | GP18 / GP19 | I2C1 SDA / SCL: HDMI DDC through a BSS138 level shifter (EDID) |
 | GP20 | IR receiver output (active low) |
@@ -329,13 +329,16 @@ words (128 frames) each.
 | 15 / 16 DDC | BSS138 level shifter to I2C1 (GP19/GP18), 2.2 kΩ pull-ups to the HDMI 5 V. 100 kHz. |
 | 17 | DDC/CEC ground. |
 | 18 +5V | From +5V through a BAT85 and a 0.1 A PPTC. A TV only enables ARC, EDID and hot plug for a device that powers this pin. |
-| 19 Hot plug | Not connected: GP12 drives DAC 3. |
+| 19 Hot plug | R31 15 kΩ / R32 22 kΩ divider to GP16 (5 V → 3.0 V); R32 holds it low with no TV. |
 
-**TV detection.** Without hot plug, the firmware probes the EDID EEPROM's
-address (0x50) on DDC every 2 s with a one-byte write (about 0.2 ms); the TV
-counts as connected while it answers and gone after two misses. The EEPROM is
-powered from pin 18, which the amplifier supplies, so this works with the TV in
-standby. If the cable doesn't pass DDC, a TV heard on CEC still gets the amplifier
+**TV detection.** Hot plug is sampled every 20 ms and counts after 5 equal
+samples (100 ms). High means the TV is connected, and every rising edge restarts
+the EDID read, since the TV may have changed it. Some TVs hold hot plug low in
+standby, so while it is low the firmware also probes the EDID EEPROM's address
+(0x50) on DDC every 2 s with a one-byte write (about 0.2 ms): the TV counts as
+connected while either says so, and gone after hot plug is low and two probes
+go unanswered. The EEPROM is powered from pin 18, which the amplifier supplies,
+so the probe works with the TV in standby. If the cable doesn't pass DDC, a TV heard on CEC still gets the amplifier
 joined at the set address (or 1.0.0.0).
 
 **EDID.** When the TV first answers the firmware waits 300 ms, then reads its EDID
@@ -819,11 +822,9 @@ test/                     host tests: engine (+ Dolby Digital over IEC 61937), A
 9. **TV remote volume** controls the master level, 1 dB per key.
 10. **Pins**: DAC data GP8 (front), GP17 (centre/LFE), GP12 (surround);
     optical in GP10, CEC GP11, ARC in GP13, BCK/LRCK out GP14/GP15 (read back
-    by the I²S machines), DDC GP18/GP19; GP2, GP3 and GP16 are free. HDMI
-    hot plug gave up GP12: the TV is detected by polling its EDID EEPROM over
-    DDC. **If a future change frees a GPIO, reinstate hot plug on it** (HDMI
-    pin 19 through the 15k/22k divider, debounced, with the DDC probe kept as a
-    fallback); a TODO in `board_config.h` says the same. DACs 2 and 3 share one buffered BCK and one LRCK
+    by the I²S machines), HDMI hot plug GP16, DDC GP18/GP19; GP2 and GP3 are
+    free. Hot plug moved from GP12 (now DAC 3) to GP16 when the DIR9001 went;
+    the DDC probe stays as a fallback while it is low. DACs 2 and 3 share one buffered BCK and one LRCK
     (U3's two spare channels and RN4's two spare resistors), split after the
     resistor.
 11. **Settings** reset to defaults on first boot of this firmware (version 11).
@@ -901,7 +902,7 @@ Still to do on hardware:
 
 1. (Answered: the DIR9001 is gone; ARC and optical are separate inputs, ARC
    first.) Should either be selectable by hand, or a coax input be added (a
-   third receiver like U5 on GP2, GP3 or GP16)?
+   third receiver like U5 on GP2 or GP3)?
 2. (Answered: USB now runs at 44.1 or 48 kHz.)
 3. (Answered: the Pico's clocks always run; USB never pauses.)
 4. Are the new pins convenient for the board layout?
@@ -910,7 +911,7 @@ Still to do on hardware:
 7. (Answered: stereo sources stay on the front pair.) Bass management for
    small speakers (low frequencies of every channel to the LFE output, with a
    crossover) is still possible on core 1 if wanted.
-8. (Answered: giving up hot plug is fine; reinstate it if a GPIO is freed.)
+8. (Answered: hot plug is back, on GP16.)
 9. (Answered: three amplifiers, now TPA3116D2 modules with CS.)
 10. (Answered: lip-sync and per-output delays added.) Trim range (−20…+10 dB)
     and DRC default (on) right?

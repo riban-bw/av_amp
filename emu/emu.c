@@ -323,6 +323,7 @@ void hdmi_status(hdmi_status_t *h) {
     bool cec = tv_on && settings.cec_enabled;
     h->cec_on = settings.cec_enabled;
     h->tv = tv_on;
+    h->hpd = tv_on;
     h->pa = cec ? (settings.cec_pa ? settings.cec_pa : 0x1000) : CEC_PA_NONE;
     h->pa_from_edid = cec && !settings.cec_pa;
     h->la = cec ? CEC_LA_AUDIO : CEC_LA_UNREG;

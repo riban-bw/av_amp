@@ -94,7 +94,7 @@ HDMI = [  # J19 pin, HDMI socket pin (on M9), main-board connection
     (4, "16 SDA", "M8 HV2; R29 2.2 kΩ to +5V_HDMI. M8 LV2 → Pico GP18 (I2C1 SDA)"),
     (5, "17 DDC/CEC GND", "GND"),
     (6, "18 +5V", "+5V_HDMI: +5V through F3 (0.1 A) and D6"),
-    (7, "19 Hot plug", "not connected (the firmware finds the TV over DDC)"),
+    (7, "19 Hot plug", "R31 15 kΩ → Pico GP16, R32 22 kΩ to GND"),
     (8, "shell, 2, 5, 8, 11", "GND (TMDS shields; TMDS pairs unused)"),
 ]
 
@@ -169,6 +169,8 @@ BOM = [  # group, ref, qty, description, example part, notes
     ("Main board: passives", "R26", 1, "Resistor 27 kΩ, 1/4 W", "", "CEC pull-up (the CEC specification value)"),
     ("Main board: passives", "R27", 1, "Resistor 100 Ω, 1/4 W", "", "CEC series"),
     ("Main board: passives", "R28, R29", 2, "Resistor 2.2 kΩ, 1/4 W", "", "DDC pull-ups to +5V_HDMI"),
+    ("Main board: passives", "R31", 1, "Resistor 15 kΩ, 1/4 W", "", "Hot-plug divider"),
+    ("Main board: passives", "R32", 1, "Resistor 22 kΩ, 1/4 W", "", "Hot-plug divider (5 V → 3.0 V)"),
     ("Main board: passives", "R35", 1, "Resistor 75 Ω, 1/4 W", "", "ARC termination at J19.2"),
     ("Main board: passives", "R36", 1, "Resistor 100 kΩ, 1/4 W", "", "U5 first gate feedback: biases it at mid-supply"),
     ("Main board: passives", "R37, R38", 2, "Resistor 33 Ω, 1/4 W", "", "Series on the ARC receiver's and M7's outputs to GP13, GP10"),
@@ -433,7 +435,7 @@ def fig_overview():
     s.rect(860, yy - 28, 190, 56, "mod", 4)
     s.text(872, yy - 6, "M7  optical receiver", "start", "b")
     s.text(872, yy + 13, "TOSLINK · input 1 (after ARC)", "start", "sm")
-    for yy, ref, lbl in ((490, "J19", "M9 HDMI → TV: CEC, ARC (U5), EDID"),):
+    for yy, ref, lbl in ((490, "J19", "M9 HDMI → TV: CEC, ARC (U5), hot plug, EDID"),):
         s.rect(756, yy - 6, 14, 12, "conn")
         s.line(770, yy, 820, yy)
         s.text(750, yy + 4, ref, "end", "sm")
@@ -601,15 +603,15 @@ PICO_RIGHT = [
     (24, "GP18", ("lbl", "M8 ↔ J19.4 · DDC SDA (I2C1)")),
     (23, "GND", ("g", None)),
     (22, "GP17", ("r", "R40 → J21.3 · DAC 2 DIN (C, LFE)")),
-    (21, "GP16", ("txt", "free")),
+    (21, "GP16", ("lbl", "R31 ← J19.7 · HDMI hot plug")),
 ]
 
 
 def fig_pico():
     s = Svg(1240, 690, "Pico 2 W pin connections: ADC data on GP4 to GP7, DAC data on GP8, GP17 and GP12 through 33 ohm resistors, "
             "clocks out on GP9 (SCKI), GP14 (BCK) and GP15 (LRCK), optical in on GP10, ARC in on GP13, "
-            "HDMI on GP11, GP18 and GP19, IR on GP20, front panel on GP0, GP1, GP21, GP22 and GP26 to GP28, supply "
-            "into VSYS. GP2, GP3 and GP16 are free. DAC soft "
+            "HDMI on GP11, GP16, GP18 and GP19, IR on GP20, front panel on GP0, GP1, GP21, GP22 and GP26 to GP28, supply "
+            "into VSYS. GP2 and GP3 are free. DAC soft "
             "mute XSMT comes from an RC delay with a discharge diode.", 1000)
     x0, x1, py, pp = 520, 700, 92, 22
     s.rect(x0, 70, x1 - x0, 20 * pp + 16, "blk", 6)
@@ -1067,7 +1069,7 @@ def fig_hdmi():
             "The HDMI socket's CEC line goes to GP11 through 100 ohms, with a 27 kilohm "
             "pull-up to 3.3 V through a Schottky diode. Its DDC clock and data reach GP19 and GP18 through a level "
             "shifter, with 2.2 kilohm pull-ups to the HDMI 5 V. Pin 18 gets 5 V through a fuse and a diode. Hot "
-            "plug (pin 19) is not connected.", 1000)
+            "plug (pin 19) reaches GP16 through a 15 kilohm and 22 kilohm divider.", 1000)
     # M9: HDMI socket breakout, via J19 / W23
     pins = [(100, "13 CEC"), (190, "15 SCL"), (220, "16 SDA"), (300, "18 +5V"), (350, "19 HPD"),
             (430, "14 ARC"), (470, "17 GND")]
@@ -1135,10 +1137,17 @@ def fig_hdmi():
     s.line(340, y, 380, y, "pwr")
     s.text(386, y + 4, "+5V", "start", "sm b pwrt")
 
-    # hot plug: not wired (its GPIO drives DAC 3); the TV is found by polling DDC
+    # hot plug
     y = 350
-    s.line(154, y, 180, y)
-    s.text(186, y + 4, "not connected: the firmware polls the EDID address on DDC every 2 s instead", "start", "sm dim")
+    s.line(154, y, 300, y)
+    s.res_h(300, y)
+    s.text(317, y - 10, "R31 15 kΩ", "middle", "pin")
+    s.line(334, y, 560, y)
+    s.dot(380, y)
+    s.res_v(380, y, "w", 34)
+    s.gnd(380, y + 34)
+    s.text(388, y + 24, "R32 22 kΩ", "start", "pin")
+    s.text(566, y + 4, "GP16 · hot plug (5 V → 3.0 V)", "start", "sm b")
 
     # ARC receiver: pin 14 -> R35 75 R to GND, C23 -> U5 gate 1 (R36 feedback) -> gate 2 -> R37 -> GP13
     y = 430
@@ -1424,7 +1433,7 @@ def page():
 
 <section id="pico" class="band"><div class="wrap">
 <div class="sheet"><h2>The Pico reads 4 ADC lines and drives 3 DAC lines</h2><small>Sheet 3 of 7</small></div>
-<p>Pin numbers are the Pico's physical pins, top view with USB at the top. ADC data lines connect directly; the firmware enables the internal pull-ups, so an unused line reads a steady level. The number of ADC boards is set when the firmware is built (<code>-DAMP_ADCS=n</code>, default 4); fit them from ADC 1 upwards. The DAC data lines go through R22 (GP8, front), R40 (GP17, centre/LFE) and R41 (GP12, surround). GP10 takes the optical receiver and GP13 the ARC receiver, and GP11, GP18 and GP19 serve the HDMI port (sheet 7). GP2, GP3 and GP16 are free.</p>
+<p>Pin numbers are the Pico's physical pins, top view with USB at the top. ADC data lines connect directly; the firmware enables the internal pull-ups, so an unused line reads a steady level. The number of ADC boards is set when the firmware is built (<code>-DAMP_ADCS=n</code>, default 4); fit them from ADC 1 upwards. The DAC data lines go through R22 (GP8, front), R40 (GP17, centre/LFE) and R41 (GP12, surround). GP10 takes the optical receiver and GP13 the ARC receiver, and GP11, GP16, GP18 and GP19 serve the HDMI port (sheet 7). GP2 and GP3 are free.</p>
 <figure><div class="scroll draw">{fig_pico()}</div>
 <figcaption>A plain Pico 2 (no WiFi or Bluetooth) has the same pinout and plugs into the same socket; build the firmware with <code>-DPICO_BOARD=pico2</code>. R1 and C17 hold all three DACs muted for about 120 ms after power-up; by then the firmware is already fading the audio in from silence. D2 empties C17 as the supply falls, so the DACs mute before they lose power. GP21 drives the display backlight.</figcaption></figure>
 </div></section>
@@ -1457,9 +1466,9 @@ def page():
 <section id="hdmi" class="band"><div class="wrap">
 <div class="sheet"><h2>The TV's sound arrives over ARC, and the TV's remote sets the level</h2><small>Sheet 7 of 7</small></div>
 <p>Input 1 is digital: HDMI ARC from the TV, or an optical S/PDIF source through a TOSLINK receiver (M7); whichever has a signal plays, ARC first. Single-mode ARC is coax S/PDIF on HDMI pin 14, about 0.5 V peak to peak: R35 terminates it, C23 couples it into U5, an unbuffered inverter that R36 biases at its own threshold so it amplifies, and a second gate squares it for GP13. M7 drives GP10 directly. A PIO state machine per input recovers the bits (one per half bit cell), and core 1 decodes the frames, finds Dolby Digital, and converts the audio from the source's clock to the Pico's 48 kHz with an adaptive resampler, so the other inputs and USB never pause. Any rate from 32 to 96 kHz works.</p>
-<p>The HDMI port carries no video. CEC on GP11 makes the amplifier the TV's Audio System: the TV's remote sets the master level and mute, and the TV shows the level. The amplifier has no standby; it stays on whatever the TV does. It also starts ARC, so the TV sends its sound down pin 14. The TV only does that for a device that powers pin 18 and reads its EDID, so the board supplies +5V through F3 and D6 and reads the EDID through M8 on GP18 and GP19 to learn its HDMI physical address. Hot plug isn't wired (GP12 drives DAC 3): the firmware polls the EDID address every 2 s to see whether a TV is there. </p>
+<p>The HDMI port carries no video. CEC on GP11 makes the amplifier the TV's Audio System: the TV's remote sets the master level and mute, and the TV shows the level. The amplifier has no standby; it stays on whatever the TV does. It also starts ARC, so the TV sends its sound down pin 14. The TV only does that for a device that powers pin 18 and reads its EDID, so the board supplies +5V through F3 and D6, watches hot plug on GP16, and reads the EDID through M8 on GP18 and GP19 to learn its HDMI physical address. A TV that holds hot plug low (some do in standby) is still found: while hot plug is low the firmware probes the EDID address every 2 s. </p>
 <figure><div class="scroll draw">{fig_hdmi()}</div>
-<figcaption>D5 keeps the 27 kΩ pull-up from loading the CEC bus while the amplifier is off (the RP2350's inputs are 3.3 V fail-safe when unpowered), as CEC requires. The firmware tells the TV it takes 2-channel PCM and Dolby Digital 5.1: the Pico decodes it. It refuses DTS and the other formats, so the TV converts those to one it can send. ARC is single-ended on pin 14, which all ARC TVs support; eARC TVs fall back to it. Optical at 88.2 or 96 kHz needs a receiver with low pulse-width distortion (≤ ±8 ns); at up to 48 kHz ±25 ns is fine.</figcaption></figure>
+<figcaption>D5 keeps the 27 kΩ pull-up from loading the CEC bus while the amplifier is off (the RP2350's inputs are 3.3 V fail-safe when unpowered), as CEC requires. R31 and R32 bring the TV's 5 V hot-plug signal to 3.0 V. The firmware tells the TV it takes 2-channel PCM and Dolby Digital 5.1: the Pico decodes it. It refuses DTS and the other formats, so the TV converts those to one it can send. ARC is single-ended on pin 14, which all ARC TVs support; eARC TVs fall back to it. Optical at 88.2 or 96 kHz needs a receiver with low pulse-width distortion (≤ ±8 ns); at up to 48 kHz ±25 ns is fine.</figcaption></figure>
 <div style="margin-top:22px">{pin_table("HDMI · J19 ↔ M9", "J19 pin 1–8 in table order; the HDMI socket pin is shown under Module", HDMI)}</div>
 </div></section>
 
@@ -1498,7 +1507,7 @@ def page():
 <li><b>Keep the amplifiers away from the inputs</b>Mount A2–A4 at the opposite end from the PCM1808 modules and the Pico's antenna, give them air (or the heatsinks they come with), run W19 and the speaker wires straight out, and keep them away from the audio leads.</li>
 <li><b>Front-panel keys and backlight</b>PUSH is the encoder's push switch (select) and BACK the separate button; both close to the module's GND. Some modules pull BLK up on board; R13 holds it low so the backlight stays off until the firmware drives Q1.</li>
 <li><b>XSMT needs no Pico pin</b>R1, C17 and D2 un-mute the DACs about 120 ms after power-up and mute them as the supply falls. Leave any XSMT pull-up on the DAC modules open.</li>
-<li><b>Hot plug is not wired</b>Earlier builds had R31 and R32 bringing HDMI pin 19 to GP12. GP12 now drives DAC 3: leave the divider out and pin 19 unconnected. The firmware finds the TV over DDC, so a cable that doesn't pass DDC also loses TV detection; CEC still works. If a later change frees a GPIO, hot plug should come back on it (pin 19 through the R31/R32 divider), with the DDC probe kept as a fallback.</li>
+<li><b>Hot plug is on GP16</b>Earlier builds took HDMI pin 19 to GP12, which now drives DAC 3. Fit R31 and R32 with their junction to GP16. With no TV, R32 holds GP16 low.</li>
 <li><b>Display orientation</b>If the picture is mirrored, upside down or in inverted colours, change <code>LCD_MADCTL</code> or <code>LCD_INVERT</code> in <code>src/board_config.h</code>. If turning the knob clockwise moves backwards, set <code>ENC_REVERSE</code>.</li>
 <li><b>Grounding and layout</b>Use insulated RCA sockets so that audio grounds return only through the modules, and join the chassis to GND at the DC jack only. Keep data and config cables under about 30 cm and run them away from the audio leads.</li>
 </ul>

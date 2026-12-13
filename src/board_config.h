@@ -115,11 +115,8 @@
 #define PIN_LRCK                PIN_LRCK_OUT
 #define PIN_DDC_SDA             18u      // I2C1 SDA -> level shifter M8 -> HDMI pin 16 (EDID)
 #define PIN_DDC_SCL             19u      // I2C1 SCL -> level shifter M8 -> HDMI pin 15
-// GP2, GP3 and GP16 are free. HDMI hot plug (pin 19) is not wired: the TV is
-// detected by polling its EDID over DDC (hdmi.c).
-// TODO: reinstate hot plug on a free GPIO (HDMI pin 19 through a 15k/22k
-// divider; hdmi.c had a debounced hpd_poll), keeping the DDC probe only as a
-// fallback. See DESIGN.md section 8.
+#define PIN_HDMI_HPD            16u      // HDMI hot plug (pin 19) through divider R31/R32 (5 V -> 3.0 V)
+// GP2 and GP3 are free.
 #define PIN_IR                  20u      // IR receiver output (active low)
 #define PIN_LCD_BL              21u      // display backlight PWM, via PNP Q1 (low = on)
 #define PIN_LCD_DC              22u      // ST7789 data/command
@@ -149,7 +146,9 @@
 // HDMI
 // ---------------------------------------------------------------------------
 #define DDC_I2C_HZ              100000u  // EDID read (DDC is a 100 kHz bus)
-#define DDC_POLL_MS             2000u    // probe the EDID address this often to detect the TV
+#define DDC_POLL_MS             2000u    // while hot plug is low, probe the EDID address this often
+#define HPD_POLL_MS             20u      // hot plug sample period
+#define HPD_DEBOUNCE            5        // equal samples in a row before a change counts
 
 // ---------------------------------------------------------------------------
 // Digital inputs (ARC, optical): receivers, decoding and rate conversion

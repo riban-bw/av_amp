@@ -96,13 +96,18 @@ static uint8_t dev_audio_status(void *ctx) {
 static const cec_dev_t dev = { dev_volume, dev_mute, dev_audio_status };
 
 // ---------------------------------------------------------------------------
-// TV detection and EDID. HDMI hot plug (pin 19) is not wired (its GPIO drives
-// the third DAC): the TV counts as connected while its EDID EEPROM answers on
-// DDC, which works as soon as the cable is in, since the mixer powers pin 18.
+// TV detection and EDID. The TV raises hot plug (pin 19, R31/R32 to GP16) once
+// it sees our +5V on pin 18 and its EDID is ready. Some TVs hold hot plug low in
+// standby, and a damaged cable may lose it, so while it is low the EDID address
+// is also probed over DDC: the TV counts as connected if either says so.
+// A rising hot plug means the EDID may have changed, so it is read again.
 // ---------------------------------------------------------------------------
-static bool hpd;                    // TV present (EDID address answers)
+static bool hpd;                    // TV present (hot plug or DDC)
+static bool hpd_pin, hpd_raw;       // debounced and last raw hot plug
+static int hpd_count;
+static bool ddc_ok;                 // EDID address answered (probed while hot plug is low)
 static int ddc_misses;
-static absolute_time_t next_probe;
+static absolute_time_t next_probe, next_hpd;
 
 typedef enum { EDID_IDLE, EDID_WAIT, EDID_READ, EDID_DONE } edid_state_t;
 static edid_state_t edid_state;
@@ -156,25 +161,49 @@ static void edid_step(void) {
 }
 
 static void tv_changed(bool present) {
+    if (present != hpd) printf("hdmi: TV %s\n", present ? "connected" : "disconnected");
     hpd = present;
-    printf("hdmi: TV %s\n", hpd ? "connected" : "disconnected");
     edid_tries = 0;
     edid_pa = CEC_PA_NONE;
     edid_state = hpd ? EDID_WAIT : EDID_IDLE;
     edid_at = make_timeout_time_ms(EDID_DELAY_MS);
 }
 
-// Probe the EDID address (a one-byte offset write, ~0.2 ms) every DDC_POLL_MS.
+// Sample hot plug every HPD_POLL_MS; a level counts after HPD_DEBOUNCE equal
+// samples. While it is low, probe the EDID address (a one-byte offset write,
+// ~0.2 ms) every DDC_POLL_MS.
 static void tv_poll(void) {
-    if (edid_state == EDID_READ || edid_state == EDID_WAIT || !time_reached(next_probe)) return;
+    if (time_reached(next_hpd)) {
+        next_hpd = make_timeout_time_ms(HPD_POLL_MS);
+        bool raw = gpio_get(PIN_HDMI_HPD);
+        if (raw != hpd_raw) {
+            hpd_raw = raw;
+            hpd_count = 0;
+        } else if (hpd_count < HPD_DEBOUNCE && ++hpd_count == HPD_DEBOUNCE && raw != hpd_pin) {
+            hpd_pin = raw;
+            printf("hdmi: hot plug %s\n", raw ? "high" : "low");
+            if (raw) {
+                tv_changed(true);                   // (re)read the EDID
+            } else {
+                // Present until DDC_MISSES probes go unanswered: a TV in standby
+                // may drop hot plug yet keep its EDID on our +5V.
+                ddc_ok = hpd;
+                ddc_misses = 0;
+                next_probe = get_absolute_time();
+            }
+        }
+    }
+    if (hpd_pin || edid_state == EDID_READ || edid_state == EDID_WAIT || !time_reached(next_probe)) return;
     next_probe = make_timeout_time_ms(DDC_POLL_MS);
     uint8_t off = 0;
     bool ack = i2c_write_timeout_us(DDC_I2C, EDID_ADDR, &off, 1, false, 2000) == 1;
     if (ack) {
         ddc_misses = 0;
+        ddc_ok = true;
         if (!hpd) tv_changed(true);
-    } else if (hpd && ++ddc_misses >= DDC_MISSES) {
-        tv_changed(false);
+    } else if (ddc_ok && ++ddc_misses >= DDC_MISSES) {
+        ddc_ok = false;
+        if (hpd) tv_changed(false);
     }
 }
 
@@ -183,6 +212,10 @@ static void tv_poll(void) {
 // ---------------------------------------------------------------------------
 void hdmi_init(void) {
     next_probe = get_absolute_time();
+    next_hpd = get_absolute_time();
+    gpio_init(PIN_HDMI_HPD);
+    gpio_set_dir(PIN_HDMI_HPD, GPIO_IN);
+    gpio_pull_down(PIN_HDMI_HPD);                   // low with no cable (R32 also pulls down)
 
     i2c_init(DDC_I2C, DDC_I2C_HZ);
     gpio_set_function(PIN_DDC_SDA, GPIO_FUNC_I2C);
@@ -250,6 +283,7 @@ void hdmi_status(hdmi_status_t *st) {
     memset(st, 0, sizeof *st);
     st->cec_on = settings.cec_enabled;
     st->tv = hpd;
+    st->hpd = hpd_pin;
     st->pa_from_edid = edid_pa != CEC_PA_NONE && !settings.cec_pa;
     st->pa = cec.pa;
     st->la = cec.la;

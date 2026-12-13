@@ -54,6 +54,8 @@ Main board: passives,L1,1,"Inductor 22 µH, 2 A, radial",,Filters PS2's switchin
 Main board: passives,R26,1,"Resistor 27 kΩ, 1/4 W",,CEC pull-up (the CEC specification value)
 Main board: passives,R27,1,"Resistor 100 Ω, 1/4 W",,CEC series
 Main board: passives,"R28, R29",2,"Resistor 2.2 kΩ, 1/4 W",,DDC pull-ups to +5V_HDMI
+Main board: passives,R31,1,"Resistor 15 kΩ, 1/4 W",,Hot-plug divider
+Main board: passives,R32,1,"Resistor 22 kΩ, 1/4 W",,Hot-plug divider (5 V → 3.0 V)
 Main board: passives,R35,1,"Resistor 75 Ω, 1/4 W",,ARC termination at J19.2
 Main board: passives,R36,1,"Resistor 100 kΩ, 1/4 W",,U5 first gate feedback: biases it at mid-supply
 Main board: passives,"R37, R38",2,"Resistor 33 Ω, 1/4 W",,"Series on the ARC receiver's and M7's outputs to GP13, GP10"
