@@ -49,7 +49,7 @@ Hold BOOTSEL, plug in USB, copy `riban_av_amp.uf2` from the build directory to t
 ## Host tests
 
 ```sh
-make -C test                       # engine (incl. Dolby Digital end to end), AC-3 decoder, resampler,
+make -C test                       # engine (incl. Dolby Digital and Pro Logic end to end), Pro Logic, AC-3 decoder, resampler,
                                    # CEC, USB descriptor and panel input tests, PIO simulation; the
                                    # AC-3 comparison with ffmpeg and the IEC 61937 test stream need
                                    # ffmpeg (and numpy)
@@ -77,6 +77,10 @@ python3 tools/make_design_doc.py   # render DESIGN.md and the docs landing page 
   `delay fl 2.5` delays one output (0–20 ms, about 1 ms per 34 cm closer than the farthest speaker).
 * Lip-sync: `delay lipsync 80` delays Dolby Digital from the digital input (0–250 ms) to match the TV picture; PCM is not delayed. Also on
   the front panel (Menu → Delay) and the web page.
+* Pro Logic: `prologic auto` (default) decodes Dolby Digital 2.0 marked as Dolby Surround to
+  left, centre, right and surround; `prologic on` decodes every stereo source (TV PCM, lines, USB);
+  `prologic off` keeps stereo as stereo. Also Menu → Output and the web page; "PL" shows in the
+  status bar while it decodes.
 * Dolby Digital: `ac3` shows the stream (mode such as 3/2.1, bit rate, errors, decoder load);
   `ac3 drc off` turns off its dynamic range compression.
 * USB: `usbcfg` shows the format; `usbcfg 2 2 24` is stereo record and playback at 24-bit,

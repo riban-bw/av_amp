@@ -13,3 +13,6 @@ __pycache__/
 *.pyc
 test/test_spdif
 test/test_asrc
+test/test_prologic
+test/ac3_20s.spdif
+test/ac3_20.spdif

@@ -12,6 +12,7 @@
 //   * thread mode: the AC-3 decoder (engine_ac3_poll), which fills ac3_ring with
 //     decoded 5.1 audio; the interrupt plays it. A syncframe takes a few ms to
 //     decode, so the mixer must be able to pre-empt it.
+// The interrupt can also decode the stereo mix with Pro Logic (prologic.h).
 
 #include "audio_engine.h"
 #include "i2s.h"
@@ -20,6 +21,7 @@
 #include "ac3.h"
 #include "spdif_rx.h"
 #include "asrc.h"
+#include "prologic.h"
 
 #include <string.h>
 #include "pico/multicore.h"
@@ -35,6 +37,7 @@ volatile engine_meters_t engine_meters;
 volatile engine_stats_t engine_stats;
 volatile engine_ac3_t engine_ac3;
 volatile engine_sp_t engine_sp;
+volatile bool engine_pl_active;
 volatile bool engine_usb_play_active;
 volatile uint8_t engine_usb_play_ch;
 volatile uint8_t engine_usb_rec_ch;
@@ -83,6 +86,7 @@ static volatile bool ac3_resync;                      // thread -> interrupt: dr
 static float out_dl[N_OUT][OUT_DELAY_FRAMES];
 static uint32_t out_dw;
 static float ac3_blk[BLOCK_FRAMES][AC3_OUT_N];        // this block's decoded frames
+static pl_t pl;                                       // Pro Logic decoder
 _Static_assert((AC3_RING_FRAMES & (AC3_RING_FRAMES - 1)) == 0, "AC-3 ring must be a power of two");
 // Steady state: a decoded frame is written when about AC3_PAD_FRAMES (plus
 // decode-time jitter) are left, so it must fit on top of that.
@@ -328,6 +332,14 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
     bool ac3_busy = engine_ac3.play != AC3_IDLE || ac3_wr != ac3_rd || iec_queued(&iec);
     sp_block(ac3_busy);
     bool ac3_on = ac3_take_block();
+    // Pro Logic: the stereo mix, or Dolby Digital 2/0 (never discrete channels).
+    uint8_t plm = engine_params.pl_mode;
+    bool dd20 = ac3_on && engine_ac3.acmod == 2;
+    bool pl_want = plm == PL_MODE_ON ? (!ac3_on || dd20)
+                 : plm == PL_MODE_AUTO && dd20 && engine_ac3.dsurmod == 2;
+    if (ac3_on && !dd20 && !pl.idle) pl_clear(&pl);   // discrete channels: out at once, not faded
+    bool pl_run = pl_block_begin(&pl, pl_want, BLOCK_FRAMES);
+    engine_pl_active = pl_want;
     uint32_t od[N_OUT];
     for (uint32_t c = 0; c < N_OUT; c++) {
         od[c] = engine_params.out_delay[c];
@@ -410,6 +422,9 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
             usb_rec_blk[f * 2 + 1] = z ? 0 : to_s32(rr, &clips);
         }
 
+        // Pro Logic, after the record downmix: the computer records the stereo itself.
+        if (pl_run) pl_frame(&pl, mix, OUT_FL, OUT_FR, OUT_C, OUT_SL, OUT_SR);
+
         // DACs: master x trim, through the output ceiling (speaker protection),
         // then each output's delay line.
         uint32_t tf = (tx_blk * BLOCK_FRAMES + f) * TX_WORDS_PER_FRAME;
@@ -427,6 +442,7 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
     }
 
     // --- Land exactly on the block-end values (no accumulated rounding) ---
+    if (pl_run) pl_block_end(&pl);
     for (uint32_t i = 0; i < N_IN; i++) cur_in[i] = in_end[i];
     cur_rec = rec_end;
     for (uint32_t c = 0; c < N_OUT; c++) cur_out[c] = out_end[c];
@@ -511,6 +527,7 @@ bool __not_in_flash_func(engine_ac3_poll)(void) {
         engine_ac3.frames++;
         engine_ac3.acmod = (uint8_t)ac3.acmod;
         engine_ac3.lfeon = (uint8_t)ac3.lfeon;
+        engine_ac3.dsurmod = (uint8_t)ac3.dsurmod;
         engine_ac3.bitrate = (uint16_t)ac3.bitrate;
         engine_ac3.fs = (uint32_t)ac3.fs;
     } else {
@@ -611,6 +628,8 @@ void engine_init(void) {
     memset((void *)&engine_sp, 0, sizeof engine_sp);
     sp_reset(0);
     engine_ac3.play = AC3_IDLE;
+    pl_init(&pl, (float)AUDIO_FS);   // libm: core 0, before core 1 starts
+    engine_pl_active = false;
     tick_started = false;
 }
 

@@ -9,6 +9,7 @@
 // gain and each output's trim are applied, then the output limit; USB record
 // gets a stereo downmix (before trims, delays and limit). The S/PDIF input has
 // a lip-sync delay for Dolby Digital; each output has its own delay (speaker distance).
+// The stereo mix can be decoded by Pro Logic (prologic.h) to L/C/R and surround.
 //
 // Core 1 runs two contexts: the mixer in a SysTick interrupt (it checks the DMA
 // ENGINE_TICKS_PER_BLOCK times per block and processes each completed block),
@@ -20,6 +21,11 @@
 #include "board_config.h"
 #include "spsc.h"
 
+// Pro Logic decoding of the stereo mix. Auto: only Dolby Digital 2/0 marked
+// Dolby Surround encoded (PCM carries no such mark); on: any stereo (and
+// Dolby Digital 2/0); never discrete multichannel Dolby Digital.
+typedef enum { PL_MODE_OFF, PL_MODE_AUTO, PL_MODE_ON } engine_pl_mode_t;
+
 // Linear targets, written by core 0 and smoothed by core 1.
 typedef struct {
     float in_gain[N_IN];              // input gain incl. mute
@@ -30,6 +36,7 @@ typedef struct {
     uint8_t sp_src;                   // digital input to play: 0 none, 1 + SP_OPT / SP_ARC (spdif.c)
     uint8_t sp_gen;                   // changed by core 0 when it retunes that receiver: start over
     uint8_t ac3_drc;                  // apply the stream's dynamic range control
+    uint8_t pl_mode;                  // Pro Logic: engine_pl_mode_t
     uint32_t sp_delay;                // lip-sync delay for Dolby Digital from S/PDIF, frames (<= LIPSYNC_MAX_FRAMES)
     uint16_t out_delay[N_OUT];        // per-output delay, frames (< OUT_DELAY_FRAMES)
 } engine_params_t;
@@ -57,6 +64,7 @@ typedef struct {
     uint8_t data_type;            // IEC 61937 type of the last burst (1 = AC-3)
     uint8_t play;                 // ac3_play_t
     uint8_t acmod, lfeon;         // channel mode of the last good frame (A/52 acmod)
+    uint8_t dsurmod;              // 2/0 only: 2 = Dolby Surround encoded (A/52 dsurmod)
     uint16_t bitrate;             // kbit/s
     uint32_t fs;                  // Hz
     uint32_t frames;              // syncframes decoded
@@ -87,6 +95,7 @@ extern volatile engine_sp_t engine_sp;
 extern volatile engine_meters_t engine_meters;
 extern volatile engine_stats_t engine_stats;
 extern volatile engine_ac3_t engine_ac3;
+extern volatile bool engine_pl_active;   // Pro Logic is decoding (written by core 1)
 
 // Set by core 0 when the computer is streaming to us (enables underrun counting).
 extern volatile bool engine_usb_play_active;

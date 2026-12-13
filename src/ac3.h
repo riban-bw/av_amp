@@ -50,6 +50,7 @@ typedef struct {
     int bitrate;            // kbit/s
     int frame_bytes;
     int bsid, bsmod, acmod, lfeon, nfchans;
+    int dsurmod;            // 2/0: 2 = Dolby Surround encoded, 1 = not, 0 = not indicated
     int dialnorm;           // -dB
     // Options.
     bool drc;               // apply dynrng (default true, as A/52 requires)

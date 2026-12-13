@@ -1,6 +1,6 @@
 # riban AV Amp — Design
 
-An audio-video amplifier that also mixes its line inputs. 5.1 output is supported for Dolby Digital (AC-3). Each output feeds a TPA3116D2 amplifier channel (three stereo modules). Up to four stereo analogue inputs (the number is set when the firmware is built) are converted to 24-bit 48kHz digital audio and summed to a single stereo mix. A class-compliant USB audio interface (44.1 or 48kHz) provides another audio input and output which mirrors the main stereo output mix. A digital input takes the TV's sound over HDMI ARC (Audio Return Channel) or an optical S/PDIF source, PCM or Dolby Digital (AC-3, decoded to the 5.1 outputs). A HDMI socket allows connection to a TV that provides CEC control (volume and mute) and ARC. Each input has gain and mute. The output has a master level, mute and limit, and each of the six outputs has a trim and a delay (speaker distance). The digital input has a lip-sync delay. It may be controlled from a front panel (2.4-inch display with a dimmable backlight, rotary encoder and button), an IR remote, the TV's remote over HDMI CEC and a USB serial console. If the Pico 2 W is used, WiFi (web UI) and Bluetooth LE may also be used. A 24V d.c. PSU powers everything.
+An audio-video amplifier that also mixes its line inputs. 5.1 output is supported for Dolby Digital (AC-3). Each output feeds a TPA3116D2 amplifier channel (three stereo modules). Up to four stereo analogue inputs (the number is set when the firmware is built) are converted to 24-bit 48kHz digital audio and summed to a single stereo mix. A class-compliant USB audio interface (44.1 or 48kHz) provides another audio input and output which mirrors the main stereo output mix. A digital input takes the TV's sound over HDMI ARC (Audio Return Channel) or an optical S/PDIF source, PCM or Dolby Digital (AC-3, decoded to the 5.1 outputs). Stereo can be decoded by Dolby Pro Logic to left, centre, right and surround. A HDMI socket allows connection to a TV that provides CEC control (volume and mute) and ARC. Each input has gain and mute. The output has a master level, mute and limit, and each of the six outputs has a trim and a delay (speaker distance). The digital input has a lip-sync delay. It may be controlled from a front panel (2.4-inch display with a dimmable backlight, rotary encoder and button), an IR remote, the TV's remote over HDMI CEC and a USB serial console. If the Pico 2 W is used, WiFi (web UI) and Bluetooth LE may also be used. A 24V d.c. PSU powers everything.
 
 **The Pico makes every clock** (48 kHz). The digital inputs (ARC and optical) each go straight to a GPIO: the Pico recovers the bits with PIO, decodes the frames and converts the audio from the source's clock to its own 48 kHz with an adaptive resampler, so the other inputs and USB never pause. Whichever input has a signal plays, ARC first.
 
@@ -23,6 +23,7 @@ The number of ADC boards (0–4) is a build setting (`cmake -DAMP_ADCS=n`, defau
 | Level control | Gain (−80…+24 dB) and mute per input; master level (−80…+12 dB), mute and output limit. All changes are smoothed (no zipper noise). |
 | One clock for everything | **The Pico is the only master** (clk_sys 153.6 MHz = 3200 fs; PIO makes SCKI 256 fs, BCK 64 fs, LRCK at 48 kHz) for every converter. All converters are slaves. The digital input keeps its own clock and is resampled (§3.8). |
 | Speakers | Three TPA3116D2 stereo amplifier modules (front, centre + LFE, surround), each fed from its DAC's output sockets. Their CS pins (the chip's MUTE) are held high until about 1 s after the 24 V supply is good and pulled high as soon as it falls, so no speaker relay is needed. The output limit (default −3 dBFS) keeps them out of clipping. |
+| Pro Logic | A matrix decoder on core 1 steers the stereo mix to L, C, R and a mono surround (§3.9). Auto (default) decodes Dolby Digital 2.0 marked Dolby Surround encoded; on decodes any stereo; off leaves stereo alone. Discrete multichannel Dolby Digital is never matrixed. |
 | Delays | Lip-sync for Dolby Digital from the digital input, 0–250 ms (held while still compressed; PCM is not delayed). Per-output delay 0–20 ms in 0.1 ms steps for speaker distance. |
 | Digital input | HDMI ARC (pin 14, through a self-biased 74HCU04 receiver) on GP13 and an optical TOSLINK receiver on GP10. A PIO machine per line recovers the biphase-mark bits; core 1 decodes the frames and an adaptive resampler converts them to 48 kHz. ARC plays first, then optical. 32–96 kHz, PCM or Dolby Digital. |
 | HDMI | CEC (Audio System, logical address 5) on GP11, bit-banged from GPIO interrupts and a hardware alarm. TV remote volume/mute → master. ARC started over CEC; pin 14 is decoded as the digital input. EDID read over DDC for the physical address. |
@@ -216,7 +217,7 @@ the screens only (their values are inside):
 | Screen | Contents |
 |---|---|
 | Inputs | TV (the digital input) first (always listed, dim without a signal), the line inputs, then USB while playback is on, with name, L/R meters, gain and mute. Press opens the input strip: Name, Gain, Mute, and for TV which input plays (ARC or optical) and its rate. Name opens a list: the factory name, Custom..., and common sources (TV, Blu-ray, DVD, CD, Streamer, Turntable, Tuner, Radio, Tape, Games console, PC, Laptop, Phone, Tablet, Satellite, Cable box, Media player, Projector, DAC, Microphone, Aux). Custom dials a name in (up to 15 characters): turn through OK, DEL, space, letters, digits and punctuation; press adds, OK saves, BACK cancels. |
-| Output (5.1) | Level, Mute, Limit (off, −1…−40 dBFS), a trim per output (−20…+10 dB), Dolby compression on/off, with six meters. |
+| Output (5.1) | Level, Mute, Limit (off, −1…−40 dBFS), a trim per output (−20…+10 dB), Dolby compression on/off, Pro Logic off/auto/on (", decoding" while it is), with six meters. "PL" in the status bar while Pro Logic decodes. |
 | Delay | Lip-sync for Dolby Digital (0–250 ms, 10 ms steps) and one delay per output (0–20 ms, 0.1 ms steps). |
 | TV | Which digital input plays (ARC or optical) and its rate, or "no signal"; format (PCM, "Dolby 3/2.1", unsupported); whether USB audio is resampled; TV connection and address, ARC, TV speakers; CEC on/off. |
 | USB audio | Playback on/off, record on/off, 16/24-bit, Apply (re-enumerates). |
@@ -417,8 +418,10 @@ JSON carries `"wireless": false`. The settings layout is the same on both boards
   the decoded channels, × its gain, are added: FL/FR to the front sums, C, LFE, SL,
   SR on their own. Then the record downmix (`L = FL + 0.707 (C + SL)`,
   `R = FR + 0.707 (C + SR)`, × master × fade, LFE dropped) goes to USB record,
-  and each output × master × its trim × fade goes through the output limit and
-  its delay line to its DAC.
+  then Pro Logic (§3.9), if it is running, decodes the front pair to FL, FR, C,
+  SL and SR (so the computer records the undecoded stereo), and each output ×
+  master × its trim × fade goes through the output limit and its delay line to
+  its DAC.
 * **USB mute** (`usb_mute`, set by core 0 if the clocks were ever at neither 44.1 nor 48 kHz; they no longer are):
   the playback ring is flushed every block and record gets zeros.
 * **USB channel counts** (0 or 2 each way) are read once per block. Both are 0
@@ -433,7 +436,8 @@ JSON carries `"wireless": false`. The settings layout is the same on both boards
   held until core 0 reads them.
 * **Start-up**: fade-in from silence over about 200 ms.
 * **CPU budget**: 3200 cycles per frame at 48 kHz (1600 at 96 kHz). The
-  unpacking and the six-input mix use a small part of it. `status` reports the
+  unpacking and the six-input mix use a small part of it; Pro Logic adds about
+  100 cycles per frame while it runs (an estimate, not yet measured on the board). `status` reports the
   worst block (`cpu=`) relative to the running rate, and the worst AC-3 frame
   (`ac3cpu=`, decode time including mix interrupts, against its 32 ms period).
 
@@ -615,6 +619,39 @@ delays.
   present, five bad ones absent. ARC plays if present, else optical; core 1
   starts over whenever the choice or the playing receiver's setting changes.
 
+### 3.9 Pro Logic (`prologic.h`, `prologic.c`)
+
+* **The matrix.** A Dolby Surround (Lt/Rt) encoder adds the centre to both
+  channels at −3 dB and the band-limited surround to both at −3 dB in opposite
+  phase. The passive decode, `C = (Lt + Rt)/√2`, `S = (Lt − Rt)/√2`, leaves only
+  3 dB between neighbouring channels.
+* **Steering.** The decoder follows the rectified envelopes of Lt, Rt, Lt + Rt
+  and Lt − Rt and forms two dominance values, `lr` (left +1 … right −1) and `cs`
+  (centre +1 … surround −1), each a normalised difference of a pair of
+  envelopes. Their positive and negative parts set four cancellation gains:
+  `L' = Lt − (gc (Lt+Rt) + gs (Lt−Rt))/2`, `R' = Rt − (gc (Lt+Rt) − gs (Lt−Rt))/2`,
+  `C' = (Lt + Rt − gl Lt − gr Rt)/√2`, `S' = (Lt − Rt − gl Lt + gr Rt)/√2`.
+  A source from one direction then plays from its own speaker alone (the
+  others cancel exactly); uncorrelated stereo gets the passive matrix.
+* **Time constants.** Envelopes run at 10 ms and 200 ms. The steering uses the
+  fast one in proportion to how strongly it shows a direction, so dialogue and
+  effects steer quickly while music and ambience stay steady. Gains are
+  computed once per block and interpolated across it.
+* **Surround.** 100 Hz first-order high-pass, 7 kHz second-order Butterworth
+  low-pass, 20 ms delay (front leakage then arrives after the front sound),
+  −3 dB to each surround speaker. The surround's Dolby B-type noise reduction
+  is not decoded. The per-output delays add to the 20 ms.
+* **When it runs.** Off: never. Auto: Dolby Digital 2/0 whose `dsurmod` is 2
+  (Dolby Surround encoded); PCM carries no such mark. On: any stereo, and
+  Dolby Digital 2/0. Never when Dolby Digital carries discrete channels (the
+  decoder fades out when the mode changes). It fades in and out over 50 ms;
+  when out it is skipped and its state cleared, so stereo is bit-exact.
+* **LFE** is not fed (Pro Logic has no LFE, and there is no bass management).
+* **RAM.** State and coefficients (4.2 KiB, mostly the 1024-frame surround
+  delay line) and `pl_frame` live in RAM, checked by `check_core1_ram.py`.
+  On the Pico 2 W this needed room: the USB console's reply buffer went from
+  12 KiB to 4 KiB (twice the largest reply).
+
 ## 4. Mix model
 
 | Object | Count | Parameters |
@@ -625,9 +662,10 @@ delays.
 | Output delay | 6 | 0…20 ms each, 0.1 ms steps (speaker distance) |
 | Lip-sync | 1 (Dolby Digital from the digital input) | 0…250 ms, 10 ms steps |
 | Dolby Digital | — | dynamic range control on/off |
+| Pro Logic | 1 (the stereo mix) | off, auto, on |
 
 * **Defaults**: inputs "TV" (the digital input), "Line 1"–"Line n" and "USB" at 0 dB; master
-  −10 dB; limit −3 dBFS; trims 0 dB; delays 0; Dolby DRC on; CEC and ARC on.
+  −10 dB; limit −3 dBFS; trims 0 dB; delays 0; Dolby DRC on; Pro Logic auto; CEC and ARC on.
 * The IR volume keys, the TV remote's volume keys and the home screen's knob
   control the master level.
 
@@ -652,6 +690,7 @@ delay                                 show the delays
 delay lipsync <0..250>|up|down        Dolby Digital lip-sync delay, ms (10 ms steps)
 delay <fl|fr|c|lfe|sl|sr|all> <0..20>|up|down   per-output delay, ms (0.1 ms steps)
 ac3 [drc on|off]                      Dolby Digital status (format, mode, errors, CPU), DRC
+prologic [off|auto|on]                Pro Logic mode, and whether it is decoding (also "pl")
 select <n|spdif|usb>|next|prev|master   what the IR CH+/CH− keys adjust
 usbcfg [<rec 0|2> <play 0|2> [16|24]] USB audio (re-enumerates)
 hw                                    clock status, number of ADC boards
@@ -730,8 +769,8 @@ written `1` or `spdif`, the last input its number or `usb`.
 
 * The settings blob (mix state, names, WiFi credentials, IR map, USB format,
   backlight brightness, dim and blanking times, meters on/off, CEC options and physical address
-  override, output trims and delays, lip-sync, Dolby DRC) has a magic number, a
-  version (now 12: blanking, meters, 15-character names) and
+  override, output trims and delays, lip-sync, Dolby DRC, Pro Logic mode) has a magic number, a
+  version (now 13: Pro Logic; 12: blanking, meters, 15-character names) and
   a CRC32, in one 4 KiB flash sector below BTstack's bond store.
 * Saving happens **3 s after the last change**, or immediately with `save`.
   While USB audio streams, saving waits (up to 5 minutes) because the flash
@@ -757,6 +796,7 @@ src/hw.c/.h               input presence (ADC count is a build setting)
 src/audio_engine.c/.h     core-1 mix (SysTick interrupt) and AC-3 thread (RAM-resident)
 src/iec61937.h            IEC 61937 burst parser (Dolby Digital on the digital input)
 src/ac3.c/.h, ac3_tables.inc  A/52 (Dolby Digital) decoder (portable, host-tested)
+src/prologic.c/.h         Pro Logic matrix decoder (core 1; portable, host-tested)
 src/resample.c/.h, resample_table.inc  44.1 <-> 48 kHz resampler for USB (portable, host-tested)
 src/mixer.c/.h            mix model (levels, trims, delays), dB maths, defaults
 src/spsc.h                inter-core ring buffers
@@ -784,7 +824,7 @@ tools/make_emulator.py    builds docs/emulator/index.html (WebAssembly)
 tools/make_hardware_doc.py builds docs/hardware/ (drawings, BOM)
 tools/make_resample_table.py generates src/resample_table.inc
 emu/                      emulator host: libc subset, SDK stand-ins, page template
-test/                     host tests: engine (+ Dolby Digital over IEC 61937), AC-3 decoder (and
+test/                     host tests: engine (+ Dolby Digital over IEC 61937, Pro Logic), Pro Logic, AC-3 decoder (and
                           against ffmpeg: ac3_ref.py), resampler, CEC, USB descriptors, panel input,
                           PIO simulator
 ```
@@ -794,9 +834,9 @@ test/                     host tests: engine (+ Dolby Digital over IEC 61937), A
 ## 8. Assumptions made
 
 1. **Stereo inputs, 5.1 output**: TV, the digital input (input 1), the line inputs and USB
-   playback (last) mix into the front pair only (confirmed). There is **no upmix**
-   (stereo isn't spread to centre or surrounds) and **no bass management**
-   (nothing is redirected to LFE): centre, LFE and surrounds carry only Dolby
+   playback (last) mix into the front pair only (confirmed). The only upmix is
+   Pro Logic (§3.9), which decodes matrix-encoded surround; there is **no bass
+   management** (nothing is redirected to LFE): LFE carries only Dolby
    Digital. No buses, routing, pan, balance or effects.
 2. **USB record** carries the mix folded to stereo (FL + 0.707 (C + SL), FR +
    0.707 (C + SR), LFE dropped) after the master level and mute, before the

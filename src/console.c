@@ -9,7 +9,7 @@
 #include "tusb.h"
 
 #define LINE_MAX 192
-#define REPLY_MAX 12288
+#define REPLY_MAX 4096    // twice the largest reply (state, help: ~1.6 kB); the web API caps replies at 2 kB
 
 typedef struct {
     char buf[LINE_MAX];

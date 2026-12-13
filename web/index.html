@@ -181,8 +181,10 @@ function buildMaster(){
   const lim=choice("Output limit: protects the speaker amplifier",
     [0,-1,-3,-6,-10,-12,-20].map(v=>[v,v?("limit "+v+" dBFS"):"no limit"]),Math.round(o.limit||0),
     v=>cmd("out limit "+(+v?v:"off")));
+  const pl=choice("Pro Logic: decode stereo to centre and surround (auto: Dolby Surround marked Dolby Digital 2.0)",
+    [["off","Pro Logic off"],["auto","Pro Logic auto"],["on","Pro Logic on"]],o.prologic||"auto",v=>cmd("prologic "+v));
   box.append(el("div",{class:"row"+(S.sel===0?" sel":"")},[el("span",{class:"name"},"Master"),stereo(f,"mo"),f.db,
-    toggle("m","M",o.mute,on=>cmd("out mute "+(on?"on":"off"))),el("div",{class:"opts"},lim)]));
+    toggle("m","M",o.mute,on=>cmd("out mute "+(on?"on":"off"))),el("div",{class:"opts"},[lim,pl])]));
   // Speaker trims, one row per output with its own meter.
   const tb=$("#trims");tb.textContent="";
   const names=["fl","fr","c","lfe","sl","sr"],labels=["Front L","Front R","Centre","LFE","Surround L","Surround R"];
@@ -237,7 +239,7 @@ async function loadState(){
     if(!S||sig!==S._sig){S=s;S._sig=sig;if(!document.activeElement||document.activeElement.type!=="range")rebuild();}
     else S.status=s.status;
     const st=s.status;
-    $("#status").textContent=`${s.fs/1000} kHz${s.spdif&&s.spdif.state==="active"?" · "+s.spdif.src+" "+(s.spdif.fs/1000)+" kHz":""} · CPU ${st.cpu}%${s.ac3&&s.ac3.play==="playing"?" · Dolby "+s.ac3.mode+" "+st.ac3_cpu+"%":""} · late ${st.late} · clip ${st.clipped} · USB ${st.usb.mounted?(st.usb.play||st.usb.rec?"streaming":"connected"):"—"} · WiFi ${st.wifi.state} ${st.wifi.ip!=="-"?st.wifi.ip:""} · BLE ${st.ble?"connected":"idle"}${s.hdmi&&s.hdmi.tv?" · TV "+(s.hdmi.sam?"sound here":"connected"):""}`;
+    $("#status").textContent=`${s.fs/1000} kHz${s.spdif&&s.spdif.state==="active"?" · "+s.spdif.src+" "+(s.spdif.fs/1000)+" kHz":""} · CPU ${st.cpu}%${s.ac3&&s.ac3.play==="playing"?" · Dolby "+s.ac3.mode+" "+st.ac3_cpu+"%":""}${s.out.pl_active?" · Pro Logic":""} · late ${st.late} · clip ${st.clipped} · USB ${st.usb.mounted?(st.usb.play||st.usb.rec?"streaming":"connected"):"—"} · WiFi ${st.wifi.state} ${st.wifi.ip!=="-"?st.wifi.ip:""} · BLE ${st.ble?"connected":"idle"}${s.hdmi&&s.hdmi.tv?" · TV "+(s.hdmi.sam?"sound here":"connected"):""}`;
   }catch(e){$("#status").textContent="offline";}
 }
 function rebuild(){buildMaster();buildInputs();}

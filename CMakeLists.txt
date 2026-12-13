@@ -55,6 +55,7 @@ add_executable(riban_av_amp
     src/hdmi.c
     src/spdif.c
     src/asrc.c
+    src/prologic.c
     src/panel.c
     src/ui/ui.c
     src/ui/gfx.c

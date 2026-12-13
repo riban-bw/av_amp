@@ -44,6 +44,13 @@ int mixer_output_parse(const char *s) {
     return (int)n - 1;
 }
 
+const char *const mixer_pl_names[3] = { "off", "auto", "on" };
+
+int mixer_pl_parse(const char *s) {
+    for (int m = 0; m < 3; m++) if (strcmp(s, mixer_pl_names[m]) == 0) return m;
+    return -1;
+}
+
 const char *const mixer_name_presets[] = {
     "TV", "Blu-ray", "DVD", "CD", "Streamer", "Turntable", "Tuner", "Radio", "Tape", "Games console",
     "PC", "Laptop", "Phone", "Tablet", "Satellite", "Cable box", "Media player", "Projector", "DAC",
@@ -69,6 +76,7 @@ void mixer_defaults(mixer_state_t *m) {
     for (int c = 0; c < (int)N_OUT; c++) m->out.trim_db[c] = 0.0f;
     m->ac3_drc = true;           // A/52: decoders apply the stream's compression by default
     m->lipsync_ms = 0.0f;
+    m->prologic = PL_MODE_AUTO;  // decode Dolby Surround marked Dolby Digital stereo, like a receiver
     for (int c = 0; c < (int)N_OUT; c++) m->out.delay_ms[c] = 0.0f;
 }
 
@@ -85,6 +93,7 @@ void mixer_apply(void) {
     for (int c = 0; c < (int)N_OUT; c++)
         engine_params.out_trim[c] = mixer_db_to_lin(mixer_clamp(mixer.out.trim_db[c], TRIM_MIN_DB, TRIM_MAX_DB));
     engine_params.ac3_drc = mixer.ac3_drc ? 1 : 0;
+    engine_params.pl_mode = mixer.prologic <= PL_MODE_ON ? mixer.prologic : PL_MODE_AUTO;
     for (int c = 0; c < (int)N_OUT; c++)
         engine_params.out_delay[c] = (uint16_t)ms_to_frames(mixer.out.delay_ms[c], OUT_DELAY_FRAMES);
     engine_params.sp_delay = ms_to_frames(mixer.lipsync_ms, LIPSYNC_MAX_FRAMES + 1u);

@@ -239,6 +239,7 @@ volatile engine_params_t engine_params;
 volatile engine_meters_t engine_meters;
 volatile engine_stats_t engine_stats;
 volatile engine_ac3_t engine_ac3;
+volatile bool engine_pl_active;
 
 settings_t settings;
 static bool wireless = true;
@@ -406,6 +407,7 @@ void ui_host_status(ui_status_t *st) {
     st->usb_resampling = u->resampling;
     control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);
     st->ac3 = strncmp(st->spdif_fmt, "Dolby", 5) != 0 ? 0 : (engine_ac3.play == AC3_PLAYING ? 2 : 1);
+    st->prologic = engine_pl_active;
     hdmi_status_t h;
     hdmi_status(&h);
     st->tv = h.tv;
@@ -456,8 +458,17 @@ static void simulate_audio(void) {
         for (int c = 0; c < (int)N_OUT; c++)
             dd[c] = lvl[c] * (0.7f + 0.3f * js_random()) * engine_params.in_gain[IN_SPDIF];
     }
+    // Pro Logic (on; the simulated Dolby Digital is 3/2.1, never decoded): for
+    // uncorrelated programme the passive matrix, C and S at half the L+R power,
+    // the surround at -3 dB to each side.
+    engine_pl_active = engine_params.pl_mode == PL_MODE_ON && engine_ac3.play != AC3_PLAYING;
+    float pl[N_OUT] = { 0 };
+    if (engine_pl_active) {
+        pl[OUT_C] = 0.5f * (e[0] + e[1]);
+        pl[OUT_SL] = pl[OUT_SR] = 0.25f * (e[0] + e[1]);
+    }
     for (int c = 0; c < (int)N_OUT; c++) {
-        float p = dd[c] * dd[c] + (c < 2 ? e[c] : 0.0f);
+        float p = dd[c] * dd[c] + (c < 2 ? e[c] : 0.0f) + pl[c];
         float v = (p > 0 ? powf(p, 0.5f) : 0.0f) * engine_params.master * engine_params.out_trim[c];
         float ce = engine_params.out_ceil;
         if (ce > 0.0f && v > ce) v = ce;

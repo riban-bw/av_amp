@@ -6,6 +6,7 @@
 #include "control.h"
 #include "usb_audio.h"
 #include "hw.h"
+#include "audio_engine.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -136,7 +137,7 @@ typedef struct {
 
 enum {   // row ids
     P_GAIN, P_MUTE, P_SIG, P_NAME,
-    O_GAIN, O_MUTE, O_LIMIT, O_TRIM0, O_TRIM_LAST = O_TRIM0 + N_OUT - 1, O_DRC,
+    O_GAIN, O_MUTE, O_LIMIT, O_TRIM0, O_TRIM_LAST = O_TRIM0 + N_OUT - 1, O_DRC, O_PL,
     L_LIPSYNC, L_CH0, L_CH_LAST = L_CH0 + N_OUT - 1,
     M_INPUTS, M_OUTPUT, M_DELAY, M_TV, M_USB, M_INFO, M_NET, M_DISP,
     T_SPDIF, T_FMT, T_CLOCK, T_USBFS, T_TV, T_ARC, T_SAM, T_CEC,
@@ -225,6 +226,11 @@ static void build_out_rows(void) {
         if (o->trim_db[c] == 0.0f) r->vcol = C_DIM;
     }
     onoff(add(R_TOGGLE, O_DRC, "Dolby compression"), mixer.ac3_drc, C_OK);
+    ui_status_t st;
+    ui_host_status(&st);
+    r = add(R_VALUE, O_PL, "Pro Logic");
+    snprintf(r->value, sizeof r->value, "%s%s", mixer_pl_names[mixer.prologic % 3], st.prologic ? ", decoding" : "");
+    r->vcol = st.prologic ? C_OK : (mixer.prologic == PL_MODE_OFF ? C_DIM : C_TEXT);
 }
 
 static void build_rows(void) {
@@ -414,6 +420,9 @@ static void adjust(int id, int v) {
             int c = id - O_TRIM0;
             cmd("out trim %s %.1f", mixer_out_names[c],
                 (double)clampf(o->trim_db[c] + 0.5f * (float)v, TRIM_MIN_DB, TRIM_MAX_DB));
+        } else if (id == O_PL) {   // off, auto, on
+            int m = (int)mixer.prologic + (v > 0 ? 1 : -1);
+            cmd("prologic %s", mixer_pl_names[m < 0 ? 0 : (m > PL_MODE_ON ? PL_MODE_ON : m)]);
         }
         break;
     }
@@ -740,7 +749,8 @@ static void title_bar(const char *title) {
     const int x_wifi = GFX_W - 6 - icon_wifi.w;
     const int x_bt = x_wifi - GAP - icon_bt.w;
     const int x_dd = (st.wireless ? x_bt : GFX_W - 6 + GAP) - GAP - icon_dolby.w;
-    const int x_dig = x_dd - GAP - gfx_text_w(&font_sm, "S/PDIF");
+    const int x_pl = x_dd - GAP - gfx_text_w(&font_sm, "PL");
+    const int x_dig = x_pl - GAP - gfx_text_w(&font_sm, "S/PDIF");
     const int x_tv = x_dig - GAP - gfx_text_w(&font_sm, "TV");
     const int x_usb = x_tv - GAP - gfx_text_w(&font_sm, "USB");
     if (st.wireless) {
@@ -748,6 +758,7 @@ static void title_bar(const char *title) {
         gfx_icon(&icon_bt, x_bt, 11 - icon_bt.h / 2, st.ble ? C_OK : C_DIM);
     }
     if (st.ac3) gfx_icon(&icon_dolby, x_dd, 11 - icon_dolby.h / 2, st.ac3 == 2 ? C_OK : C_TEXT);
+    if (st.prologic) gfx_text(&font_sm, x_pl, 16, "PL", C_OK);
     if (st.spdif_signal) {
         const char *d = strcmp(st.spdif_src, "ARC") == 0 ? "ARC" : "S/PDIF";
         gfx_text(&font_sm, x_dig, 16, d, st.spdif_on ? C_OK : C_TEXT);

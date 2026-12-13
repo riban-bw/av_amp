@@ -38,6 +38,7 @@ typedef struct {
     mix_output_t out;
     bool ac3_drc;               // Dolby Digital: apply the stream's dynamic range control
     float lipsync_ms;           // S/PDIF input delay (picture catch-up), 0..LIPSYNC_MAX_MS
+    uint8_t prologic;           // Pro Logic decoding of stereo: engine_pl_mode_t (off, auto, on)
 } mixer_state_t;
 
 extern const char *const mixer_out_names[N_OUT];   // "fl", "fr", "c", "lfe", "sl", "sr"
@@ -63,6 +64,10 @@ int mixer_input_parse(const char *s);
 
 // Output channel by name (fl, fr, c, lfe, sl, sr) or number 1-6; -1 if invalid.
 int mixer_output_parse(const char *s);
+
+// Pro Logic mode names ("off", "auto", "on") and parse (-1 if invalid).
+extern const char *const mixer_pl_names[3];
+int mixer_pl_parse(const char *s);
 
 // Factory name of input i ("TV", "Line 1", "USB").
 void mixer_default_name(int i, char *buf, size_t cap);

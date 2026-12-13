@@ -186,7 +186,8 @@ static void json_output(sb_t *s) {
     for (int c = 0; c < (int)N_OUT; c++) sb_printf(s, "%s%.1f", c ? "," : "", (double)o->trim_db[c]);
     sb_printf(s, "],\"delay\":[");
     for (int c = 0; c < (int)N_OUT; c++) sb_printf(s, "%s%.1f", c ? "," : "", (double)o->delay_ms[c]);
-    sb_printf(s, "],\"lipsync\":%.0f}", (double)mixer.lipsync_ms);
+    sb_printf(s, "],\"lipsync\":%.0f,\"prologic\":\"%s\",\"pl_active\":%s}", (double)mixer.lipsync_ms,
+              mixer_pl_names[mixer.prologic % 3], b2s(engine_pl_active));
 }
 
 // Dolby Digital channel mode, e.g. "3/2.1".
@@ -450,6 +451,18 @@ static bool cmd_ac3(args_t *a, sb_t *s) {
     return true;
 }
 
+// prologic [off|auto|on]: Pro Logic decoding of stereo to L/C/R and surround.
+static bool cmd_prologic(args_t *a, sb_t *s) {
+    if (a->n >= 2) {
+        int m = mixer_pl_parse(a->tok[1]);
+        if (a->n > 2 || m < 0) return err(s, "prologic [off|auto|on]");
+        mixer.prologic = (uint8_t)m;
+        changed();
+    }
+    sb_printf(s, "ok prologic=%s active=%s", mixer_pl_names[mixer.prologic % 3], engine_pl_active ? "yes" : "no");
+    return true;
+}
+
 // master <dB>|up|down|mute|unmute|toggle: shorthand for out gain / out mute.
 static bool cmd_master(args_t *a, sb_t *s) {
     if (a->n < 2) { json_output(s); return true; }
@@ -684,6 +697,7 @@ static const char help_text[] =
     "  select <n|spdif|usb>|next|prev|master                       (IR selection)\n"
     "  spdif                                                       (digital inputs: ARC, optical)\n"
     "  ac3 [drc on|off]                                            (Dolby Digital decoder)\n"
+    "  prologic [off|auto|on]               (stereo to L/C/R + surround; auto: Dolby Surround marked Dolby Digital 2.0)\n"
     "  hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]            (TV control)\n"
     "  hw                                                           (clock, ADC count)\n"
     "  usbcfg [<rec 0|2> <play 0|2> [16|24]]                       (USB audio; re-enumerates)\n"
@@ -716,6 +730,7 @@ void control_exec(const char *line, char *reply, size_t cap) {
     else if (strcmp(c, "hw") == 0) cmd_hw(&a, &s);
     else if (strcmp(c, "spdif") == 0) cmd_spdif(&a, &s);
     else if (strcmp(c, "ac3") == 0) cmd_ac3(&a, &s);
+    else if (strcmp(c, "prologic") == 0 || strcmp(c, "pl") == 0) cmd_prologic(&a, &s);
     else if (strcmp(c, "hdmi") == 0) cmd_hdmi(&a, &s);
     else if (strcmp(c, "usbcfg") == 0) cmd_usbcfg(&a, &s);
     else if (strcmp(c, "display") == 0) cmd_display(&a, &s);

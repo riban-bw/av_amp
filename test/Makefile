@@ -3,9 +3,9 @@ SDK ?= $(HOME)/.pico-sdk/sdk/2.2.0
 CFLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -I host -I ../src
 all: run
 ENGINE_DEPS = ../src/asrc.c ../src/asrc.h ../src/spdif_rx.h spdif_enc.h ../src/audio_engine.c ../src/audio_engine.h ../src/spsc.h ../src/board_config.h ../src/i2s_pack.h \
-	../src/iec61937.h ../src/ac3.c ../src/ac3.h ../src/ac3_tables.inc
+	../src/iec61937.h ../src/ac3.c ../src/ac3.h ../src/ac3_tables.inc ../src/prologic.c ../src/prologic.h
 # -fno-tree-vectorize: host gcc 12 crashes vectorising the AC-3 decoder.
-test_engine: test_engine.c $(ENGINE_DEPS) ac3_51.spdif ac3_32k.spdif
+test_engine: test_engine.c $(ENGINE_DEPS) ac3_51.spdif ac3_32k.spdif ac3_20s.spdif ac3_20.spdif
 	$(CC) $(CFLAGS) -fno-tree-vectorize -o $@ test_engine.c -lm
 test_ac3: test_ac3.c ../src/ac3.c ../src/ac3.h ../src/ac3_tables.inc
 	$(CC) $(CFLAGS) -fno-tree-vectorize -o $@ test_ac3.c -lm
@@ -24,6 +24,18 @@ ac3_32k.spdif:
 	  -f lavfi -i sine=f=500:d=1.5 -f lavfi -i sine=f=700:d=1.5 -f lavfi -i sine=f=1000:d=1.5 \
 	  -f lavfi -i sine=f=60:d=1.5 -f lavfi -i sine=f=1500:d=1.5 -f lavfi -i sine=f=2100:d=1.5 \
 	  -filter_complex "join=inputs=6:channel_layout=5.1(side):map=0.0-FL|1.0-FR|2.0-FC|3.0-LFE|4.0-SL|5.0-SR" -ar 32000 -c:a ac3 -b:a 640k -f spdif $@
+# Dolby Digital 2.0, 192 kbit/s: a 1 kHz centre (both channels at -3 dB of 1/8),
+# marked Dolby Surround encoded (dsurmod 2) or not indicated, for Pro Logic auto.
+ac3_20s.spdif:
+	-ffmpeg -hide_banner -loglevel error -y -f lavfi -i sine=f=1000:d=1.5 \
+	  -filter_complex "[0]volume=0.7071,asplit[a][b];[a][b]join=inputs=2:channel_layout=stereo" \
+	  -ar 48000 -c:a ac3 -b:a 192k -dsur_mode on -f spdif $@
+ac3_20.spdif:
+	-ffmpeg -hide_banner -loglevel error -y -f lavfi -i sine=f=1000:d=1.5 \
+	  -filter_complex "[0]volume=0.7071,asplit[a][b];[a][b]join=inputs=2:channel_layout=stereo" \
+	  -ar 48000 -c:a ac3 -b:a 192k -f spdif $@
+test_prologic: test_prologic.c ../src/prologic.c ../src/prologic.h
+	$(CC) $(CFLAGS) -o $@ test_prologic.c ../src/prologic.c -lm
 test_spdif: test_spdif.c spdif_enc.h ../src/spdif_rx.h
 	$(CC) $(CFLAGS) -o $@ test_spdif.c -lm
 test_asrc: test_asrc.c ../src/asrc.c ../src/asrc.h
@@ -37,8 +49,9 @@ test_panel: test_panel.c ../src/panel_input.h
 test_cec: test_cec.c ../src/cec_bus.c ../src/cec_bus.h ../src/cec.c ../src/cec.h
 	$(CC) $(CFLAGS) -o $@ test_cec.c ../src/cec_bus.c ../src/cec.c
 
-run: test_engine test_spdif test_asrc test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec
+run: test_engine test_prologic test_spdif test_asrc test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec
 	./test_engine
+	./test_prologic
 	./test_spdif
 	./test_asrc
 	./test_ac3
@@ -49,5 +62,5 @@ run: test_engine test_spdif test_asrc test_ac3 test_resample pio_dump test_usb_d
 	./test_usb_desc
 	python3 pio_sim.py
 clean:
-	rm -f test_engine test_spdif test_asrc test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec ac3_51.spdif ac3_32k.spdif
+	rm -f test_engine test_prologic test_spdif test_asrc test_ac3 test_resample pio_dump test_usb_desc test_panel test_cec ac3_51.spdif ac3_32k.spdif ac3_20s.spdif ac3_20.spdif
 .PHONY: all run clean

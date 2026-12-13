@@ -1,5 +1,5 @@
 // Host tests for the core-1 mixer engine (process_block, the digital input's
-// decoder and resampler, IEC 61937 + AC-3 path).
+// decoder and resampler, IEC 61937 + AC-3 path, Pro Logic).
 // Build and run: make -C test
 #define __not_in_flash_func(f) f
 #define tight_loop_contents() do {} while (0)
@@ -21,9 +21,11 @@ uint32_t i2s_sp_word_pos(uint32_t n) { return sp_words[n] & (SP_RING_WORDS - 1u)
 #include "../src/audio_engine.c"
 #include "../src/ac3.c"
 #include "../src/asrc.c"
+#include "../src/prologic.c"
 #include "spdif_enc.h"
 
 static const char *const mixer_names[N_OUT] = { "FL", "FR", "C", "LFE", "SL", "SR" };
+static const char *const mixer_pl_name_test[3] = { "off", "auto", "on" };
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("  FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -800,6 +802,112 @@ static void test_out_delay(void) {
     CHECK(bad == 0, "%d samples wrong", bad);
 }
 
+// ---------------------------------------------------------------------------
+// Pro Logic in the engine
+// ---------------------------------------------------------------------------
+static void test_prologic_pcm(void) {
+    printf("Pro Logic on: a centre-panned line input plays from the centre; record stays stereo\n");
+    reset_params();
+    engine_params.in_gain[IN_ADC0] = 1.0f;
+    engine_params.pl_mode = PL_MODE_ON;
+    engine_init();
+    // 1 kHz at amplitude 2^20 / 2^23 (-18 dBFS) on both sides of Line 1: a centre source.
+    // 48 kHz / 1 kHz = 48 frames: the 64-frame ring holds no whole period, so
+    // refill it each block from the running frame count.
+    uint32_t n0 = 0;
+    for (int i = 0; i < 700 + 300; i++) {
+        uint32_t b = blk_counter % RING_BLOCKS;
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
+            int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
+            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = *rx_ch(b * BLOCK_FRAMES + f, 0, 1) = v;
+        }
+        run_blocks_drain(1);
+    }
+    CHECK(engine_pl_active, "Pro Logic not active");
+    // Measure over 100 ms: capture each output.
+    uint32_t n = 4800;
+    static float rec[2][4800];
+    for (uint32_t i = 0; i < n / BLOCK_FRAMES; i++) {
+        uint32_t b = blk_counter % RING_BLOCKS;
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
+            int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
+            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = *rx_ch(b * BLOCK_FRAMES + f, 0, 1) = v;
+        }
+        run_blocks(1);
+        int32_t r[BLOCK_FRAMES * 2];
+        spsc_read(&usb_rec_ring, r, BLOCK_FRAMES * 2);
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+            for (uint32_t c = 0; c < N_OUT; c++) cap[c][i * BLOCK_FRAMES + f] = (float)tx_out(b * BLOCK_FRAMES + f, c) / 2147483648.0f;
+            rec[0][i * BLOCK_FRAMES + f] = (float)r[2 * f] / 2147483648.0f;
+            rec[1][i * BLOCK_FRAMES + f] = (float)r[2 * f + 1] / 2147483648.0f;
+        }
+    }
+    double in = 0x100000 / 8388608.0;          // 0.125 per side
+    double c = tone_amp(cap[OUT_C], 0, n, 1000), l = tone_amp(cap[OUT_FL], 0, n, 1000),
+           r = tone_amp(cap[OUT_FR], 0, n, 1000), sl = tone_amp(cap[OUT_SL], 0, n, 1000),
+           lfe = tone_amp(cap[OUT_LFE], 0, n, 1000);
+    printf("  C %.4f (want %.4f), L %.6f R %.6f SL %.6f LFE %.6f\n", c, in * 2 * PL_K, l, r, sl, lfe);
+    CHECK(fabs(c - in * 2 * PL_K) < 0.003, "C %.4f", c);
+    CHECK(l < c * 0.01 && r < c * 0.01 && sl < c * 0.01 && lfe == 0.0, "leak L %.6f R %.6f SL %.6f LFE %.6f", l, r, sl, lfe);
+    double rl = tone_amp(rec[0], 0, n, 1000), rr = tone_amp(rec[1], 0, n, 1000);
+    CHECK(fabs(rl - in) < 0.002 && fabs(rr - in) < 0.002, "record %.4f %.4f (want %.4f: undecoded)", rl, rr, in);
+
+    printf("Pro Logic auto: PCM is never decoded\n");
+    engine_params.pl_mode = PL_MODE_AUTO;
+    for (int i = 0; i < 300; i++) {
+        uint32_t b = blk_counter % RING_BLOCKS;
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
+            int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
+            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = *rx_ch(b * BLOCK_FRAMES + f, 0, 1) = v;
+        }
+        run_blocks_drain(1);
+    }
+    CHECK(!engine_pl_active, "active on PCM in auto");
+    CHECK(tx_out(5, OUT_C) == 0 && tx_out(5, OUT_SL) == 0, "C/SL not silent after fading out");
+    CHECK(pl.idle, "decoder still running");
+}
+
+// Dolby Digital 2/0: decoded by Pro Logic in auto only when marked Dolby Surround.
+static void prologic_ac3_case(const char *file, uint8_t mode, bool want_active) {
+    bs = NULL;                       // test_lipsync freed it; each case leaks its own (a test)
+    if (!load_bitstream_file(file)) {
+        printf("  SKIPPED: %s missing (needs ffmpeg; make -C test %s)\n", file, file);
+        return;
+    }
+    reset_params();
+    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.ac3_drc = 0;
+    engine_params.pl_mode = mode;
+    engine_init();
+    run_blocks_drain(700);
+    bs_pos = 0;
+    cap_n = 0;
+    uint32_t blocks = bs_frames / BLOCK_FRAMES, first = 0;
+    bool active = false;
+    for (uint32_t i = 0; i < blocks; i++) {
+        ac3_block_step(0, false);
+        if (engine_ac3.play == AC3_PLAYING && !first) first = cap_n;
+        active |= engine_pl_active;
+    }
+    uint32_t a = first + 9600, b = first + 9600 + 19200;
+    if (b > cap_n) b = cap_n;
+    double c = tone_amp(cap[OUT_C], a, b, 1000), l = tone_amp(cap[OUT_FL], a, b, 1000);
+    printf("  %s, %s: acmod %u dsurmod %u, Pro Logic %s; C %.4f L %.4f\n", file, mixer_pl_name_test[mode],
+           engine_ac3.acmod, engine_ac3.dsurmod, active ? "active" : "off", c, l);
+    CHECK(engine_ac3.acmod == 2, "acmod %u", engine_ac3.acmod);
+    CHECK(active == want_active, "Pro Logic %s", active ? "active" : "off");
+    if (want_active) CHECK(fabs(c - 0.125) < 0.01 && l < 0.002, "C %.4f L %.4f", c, l);
+    else CHECK(c == 0.0 && fabs(l - 0.0884) < 0.006, "C %.4f L %.4f", c, l);
+}
+
+static void test_prologic_ac3(void) {
+    printf("Pro Logic and Dolby Digital 2.0 (centre tone, -18 dBFS)\n");
+    prologic_ac3_case("ac3_20s.spdif", PL_MODE_AUTO, true);    // marked Dolby Surround
+    prologic_ac3_case("ac3_20s.spdif", PL_MODE_OFF, false);
+    prologic_ac3_case("ac3_20.spdif", PL_MODE_AUTO, false);    // not marked
+    prologic_ac3_case("ac3_20.spdif", PL_MODE_ON, true);
+}
+
 int main(void) {
     srand(1);
     ac3_tables_init();
@@ -818,6 +926,8 @@ int main(void) {
     test_ac3();
     if (bs) test_lipsync();
     test_out_delay();
+    test_prologic_pcm();
+    test_prologic_ac3();
     printf(failures ? "\n%d FAILURE(S)\n" : "\nALL ENGINE TESTS PASSED\n", failures);
     return failures ? 1 : 0;
 }

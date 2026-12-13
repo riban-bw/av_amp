@@ -165,7 +165,7 @@ ac3_err_t AC3_RAM(ac3_frame_begin)(ac3_dec_t *d, const uint8_t *f, int nbytes) {
     d->nfchans = nf[d->acmod];
     if ((d->acmod & 1) && d->acmod != 1) getb(d, 2);    // cmixlev
     if (d->acmod & 4) getb(d, 2);                       // surmixlev
-    if (d->acmod == 2) getb(d, 2);                      // dsurmod
+    d->dsurmod = d->acmod == 2 ? (int)getb(d, 2) : 0;
     d->lfeon = (int)getb(d, 1);
     d->dialnorm = (int)getb(d, 5);
     if (getb(d, 1)) getb(d, 8);                         // compre, compr
