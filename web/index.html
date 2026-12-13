@@ -69,10 +69,10 @@ button.t.p.on{background:var(--warn);border-color:var(--warn);color:#000}
       <label>Password</label><input type="password" id="pass">
       <p><button class="t" id="wifi-save">Connect</button> <span id="wifi-msg" class="db"></span></p>
     </div>
-    <div class="card"><b>Digital input and TV (HDMI)</b>
-      <p class="db">Input 1 is the digital input: the TV's sound over HDMI ARC, or an optical S/PDIF source. Whichever has
-        a signal plays, ARC first. Any rate from 32 to 96 kHz, PCM or Dolby Digital, is converted to the amplifier's
-        48 kHz, so the other inputs and USB never pause.</p>
+    <div class="card"><b>TV input and HDMI</b>
+      <p class="db">Input 1 is the TV: optical S/PDIF, HDMI ARC or the analogue input (ADC 1). Choose one on the TV row, or
+        auto: the first with a signal of S/PDIF, HDMI, analogue. Any digital rate from 32 to 96 kHz, PCM or Dolby Digital,
+        is converted to the amplifier's 48 kHz, so the other inputs and USB never pause.</p>
       <pre id="spdif"></pre>
       <label>HDMI control (CEC): the TV remote's volume and mute keys set the master level</label>
       <select id="cec"><option value="on">on</option><option value="off">off</option></select>
@@ -220,10 +220,14 @@ function buildInputs(){
     const opts=el("div",{class:"opts"});
     const sp=S.spdif;
     if(c.spdif&&sp){
+      const srcs=[["auto","Auto"],["spdif","S/PDIF"],["hdmi","HDMI"]].concat(c.analogue?[["analogue","Analogue"]]:[]);
+      opts.append(choice("TV sound from (auto: the first with a signal of S/PDIF, HDMI, analogue)",srcs,c.source||"auto",
+        v=>cmd(base+" source "+v)));
       const a=S.ac3,dd=a&&a.format==="ac3",bad=a&&a.format==="other";
-      const on=sp.state==="active";
-      opts.append(el("span",{class:"tag"+(on?" ok":"")},
-        on?(sp.src+" "+(sp.fs/1000)+" kHz"+(dd?" · Dolby Digital "+a.mode+" → all six outputs":bad?" · unsupported format":"")):(sp.state==="acquiring"?sp.src+": starting…":"no signal")));
+      const on=sp.state==="active"&&c.plays!=="analogue";
+      opts.append(el("span",{class:"tag"+(c.plays&&c.plays!=="none"?" ok":"")},
+        c.plays==="analogue"?"analogue":
+        on?(c.plays+" "+(sp.fs/1000)+" kHz"+(dd?" · Dolby Digital "+a.mode+" → all six outputs":bad?" · unsupported format":"")):(sp.state==="acquiring"?sp.src+": starting…":"no signal")));
     }
     const u=S.status&&S.status.usb;
     if(c.usb&&u&&u.resampling)opts.append(el("span",{class:"tag"},"computer at "+(u.fs/1000)+" kHz: resampled"));

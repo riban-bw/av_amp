@@ -1,16 +1,21 @@
-// Digital inputs: HDMI ARC and optical S/PDIF, decoded by the Pico.
+// The TV input: optical S/PDIF and HDMI ARC, decoded by the Pico, or the TV's
+// analogue output on ADC 1.
 //
-// Each line feeds its own PIO receiver (i2s.c). This manager (core 0) checks
-// both every SP_POLL_MS by decoding a snapshot of each receiver's newest data.
-// A receiver with no signal hunts through its rate settings; one with a signal
-// is tuned to its measured rate. The input with a signal plays, ARC first,
-// then optical. Core 1 decodes the chosen one and resamples it to the mixer's
-// 48 kHz (audio_engine.c): the Pico stays the clock master throughout, so the
-// other inputs and USB are never interrupted.
+// Each digital line feeds its own PIO receiver (i2s.c). This manager (core 0)
+// checks both every SP_POLL_MS by decoding a snapshot of each receiver's
+// newest data. A receiver with no signal hunts through its rate settings; one
+// with a signal is tuned to its measured rate. The TV source setting
+// (mixer.tv_src, tv_choose) picks what plays: one source, or auto, the first
+// with a signal of S/PDIF, HDMI, analogue. Core 1 decodes the chosen digital
+// input and resamples it to the mixer's 48 kHz (audio_engine.c): the Pico
+// stays the clock master throughout, so the other inputs and USB are never
+// interrupted. In auto, analogue keeps playing while a digital input that has
+// just appeared is measured, then the engine cross-fades to it.
 #pragma once
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "mixer.h"
 
 typedef enum {
     SPDIF_NONE,         // no input has a signal
@@ -26,6 +31,7 @@ typedef struct {
     float ppm;              // its clock against ours, as the resampler sees it
     uint32_t errors;        // parity errors + sync losses while playing
     uint32_t switches;      // input changes since boot
+    tv_play_t play;         // what the TV input plays now (TV_PLAY_*)
 } spdif_status_t;
 
 void spdif_init(void);              // after i2s_init

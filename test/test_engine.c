@@ -22,6 +22,7 @@ uint32_t i2s_sp_word_pos(uint32_t n) { return sp_words[n] & (SP_RING_WORDS - 1u)
 #include "../src/ac3.c"
 #include "../src/asrc.c"
 #include "../src/prologic.c"
+#include "../src/mixer.h"
 #include "spdif_enc.h"
 
 static const char *const mixer_names[N_OUT] = { "FL", "FR", "C", "LFE", "SL", "SR" };
@@ -152,18 +153,18 @@ static void test_bit_transpose(void) {
 }
 
 static void test_unity_passthrough(void) {
-    printf("unity passthrough (In 1 L/R -> DAC L/R) is bit-exact and keeps the sides apart\n");
+    printf("unity passthrough (Line 1 L/R -> DAC L/R) is bit-exact and keeps the sides apart\n");
     reset_params();
-    fill_rx_random(0, 0, 0x7FFFFF);
-    fill_rx_random(0, 1, 0x7FFFFF);
-    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
+    fill_rx_random(1, 0, 0x7FFFFF);
+    fill_rx_random(1, 1, 0x7FFFFF);
+    engine_params.in_gain[IN_LINE0] = 1.0f;
     engine_init();
     run_blocks_drain(700);   // past the 600-block fade-in
     CHECK(engine_faded_in(), "fade-in not complete");
     int bad = 0;
     for (uint32_t f = 0; f < RING_FRAMES; f++)
         for (uint32_t s = 0; s < 2; s++)
-            if (tx_ch(f, s) != *rx_ch(f, 0, s)) bad++;
+            if (tx_ch(f, s) != *rx_ch(f, 1, s)) bad++;
     CHECK(bad == 0, "%d of %u samples differ", bad, RING_FRAMES * 2);
     CHECK(engine_stats.clipped == 0, "clipped %u", engine_stats.clipped);
 }
@@ -176,9 +177,9 @@ static void test_sum_and_gain(void) {
         fill_rx_random(3, s, 0x3FFFFF);     // In 4
         fill_rx_random(2, s, 0x3FFFFF);     // In 3, muted
     }
-    engine_params.in_gain[IN_ADC0 + 1] = 1.0f;
-    engine_params.in_gain[IN_ADC0 + 3] = 1.0f;
-    engine_params.in_gain[IN_ADC0 + 2] = 0.0f;
+    engine_params.in_gain[IN_LINE0] = 1.0f;
+    engine_params.in_gain[IN_LINE0 + 2] = 1.0f;
+    engine_params.in_gain[IN_LINE0 + 1] = 0.0f;
     engine_params.master = 0.5f;
     engine_init();
     run_blocks_drain(700);
@@ -194,14 +195,14 @@ static void test_sum_and_gain(void) {
 static void test_clip(void) {
     printf("overload clips to full scale and is counted\n");
     reset_params();
-    for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 0, 0) = s24(0x700000); *rx_ch(f, 1, 0) = s24(0x700000); }
-    engine_params.in_gain[IN_ADC0 + 0] = engine_params.in_gain[IN_ADC0 + 1] = 1.0f;
+    for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 2, 0) = s24(0x700000); *rx_ch(f, 1, 0) = s24(0x700000); }
+    engine_params.in_gain[IN_LINE0 + 1] = engine_params.in_gain[IN_LINE0] = 1.0f;
     engine_init();
     run_blocks_drain(700);
     CHECK(tx_ch(5, 0) == (int32_t)0x7FFFFF00, "got %08x", (unsigned)tx_ch(5, 0));
     CHECK(tx_ch(5, 1) == 0, "right should be silent (%08x)", (unsigned)tx_ch(5, 1));
     CHECK(engine_stats.clipped > 0, "no clips counted");
-    for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 0, 0) = s24(-0x700000); *rx_ch(f, 1, 0) = s24(-0x700000); }
+    for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 2, 0) = s24(-0x700000); *rx_ch(f, 1, 0) = s24(-0x700000); }
     run_blocks_drain(8);
     CHECK(tx_ch(5, 0) == (int32_t)0x80000000, "neg got %08x", (unsigned)tx_ch(5, 0));
 }
@@ -210,8 +211,8 @@ static void test_output_ceiling(void) {
     printf("output limit holds DAC peaks at the set level; USB record gets the mix unlimited\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++)
-        for (uint32_t s = 0; s < 2; s++) *rx_ch(f, 0, s) = s24((f & 1) ? 0x600000 : -0x600000);   // 0.75 FS
-    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
+        for (uint32_t s = 0; s < 2; s++) *rx_ch(f, 1, s) = s24((f & 1) ? 0x600000 : -0x600000);   // 0.75 FS
+    engine_params.in_gain[IN_LINE0] = 1.0f;
     engine_params.out_ceil = 0.5f;            // -6 dBFS
     engine_init();
     int32_t rec[BLOCK_FRAMES * 2];
@@ -226,7 +227,7 @@ static void test_output_ceiling(void) {
     CHECK(rec[0] == s24(0x600000) || rec[0] == s24(-0x600000), "USB rec limited: %08x", (unsigned)rec[0]);
     engine_params.out_ceil = 0.0f;            // off
     run_blocks_drain(2);
-    CHECK(tx_ch(5, 0) == *rx_ch(5, 0, 0), "off: %08x vs %08x", (unsigned)tx_ch(5, 0), (unsigned)*rx_ch(5, 0, 0));
+    CHECK(tx_ch(5, 0) == *rx_ch(5, 1, 0), "off: %08x vs %08x", (unsigned)tx_ch(5, 0), (unsigned)*rx_ch(5, 1, 0));
 }
 
 static double sine(uint32_t n) { return sin(2.0 * M_PI * 1000.0 * n / AUDIO_FS); }
@@ -237,7 +238,7 @@ static void run_sine(int blocks, float *out, size_t *n_out, size_t cap) {
     for (int i = 0; i < blocks; i++) {
         uint32_t b = blk_counter % RING_BLOCKS;
         for (uint32_t f = 0; f < BLOCK_FRAMES; f++)
-            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = s24((int32_t)(sine(sample_n++) * 0x3FFFFF));
+            *rx_ch(b * BLOCK_FRAMES + f, 1, 0) = s24((int32_t)(sine(sample_n++) * 0x3FFFFF));
         run_blocks_drain(1);
         for (uint32_t f = 0; f < BLOCK_FRAMES && *n_out < cap; f++)
             out[(*n_out)++] = (float)tx_ch(b * BLOCK_FRAMES + f, 0) / 2147483648.0f;
@@ -247,12 +248,12 @@ static void run_sine(int blocks, float *out, size_t *n_out, size_t cap) {
 static void test_smooth_gain_change(void) {
     printf("gain change is smooth (~5 ms time constant) and lands exactly on target\n");
     reset_params();
-    engine_params.in_gain[IN_ADC0 + 0] = 0.0f;
+    engine_params.in_gain[IN_LINE0] = 0.0f;
     engine_init();
     static float out[20000];
     size_t n = 0;
     run_sine(700, out, &n, 0);           // fade-in done, input silent
-    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;     // 0 -> unity jump
+    engine_params.in_gain[IN_LINE0] = 1.0f;     // 0 -> unity jump
     n = 0;
     run_sine(250, out, &n, sizeof out / sizeof out[0]);
     // Envelope: peak per 1 ms window must not jump by more than ~25% of full swing.
@@ -267,7 +268,7 @@ static void test_smooth_gain_change(void) {
     float pk_end = 0.0f;
     for (size_t i = n - 96; i < n; i++) pk_end = fmaxf(pk_end, fabsf(out[i]));
     CHECK(fabsf(pk_end - 0.5f) < 0.01f, "settled peak %.4f (want 0.5)", pk_end);
-    CHECK(cur_in[IN_ADC0] == 1.0f, "gain did not land exactly on 1.0 (%.9f)", cur_in[IN_ADC0]);
+    CHECK(cur_in[IN_LINE0] == 1.0f, "gain did not land exactly on 1.0 (%.9f)", cur_in[IN_LINE0]);
 
     // Master mute fades too.
     n = 0;
@@ -280,11 +281,11 @@ static void test_smooth_gain_change(void) {
 }
 
 static void test_usb_paths(void) {
-    printf("USB playback is input 5; USB record carries the stereo mix\n");
+    printf("USB playback is the last input; USB record carries the stereo mix\n");
     reset_params();
     engine_params.in_gain[IN_USB] = 1.0f;
-    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
-    for (uint32_t f = 0; f < RING_FRAMES; f++) *rx_ch(f, 0, 1) = s24(0x010000);   // In 1 right
+    engine_params.in_gain[IN_LINE0] = 1.0f;
+    for (uint32_t f = 0; f < RING_FRAMES; f++) *rx_ch(f, 1, 1) = s24(0x010000);   // In 1 right
     engine_init();
     int32_t blk[BLOCK_FRAMES * 2], rec[BLOCK_FRAMES * 2];
     for (int b = 0; b < 700; b++) {
@@ -314,14 +315,14 @@ static void test_meters(void) {
     printf("meters hold the block peak per input side and for the output\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++) *rx_ch(f, 3, 1) = s24(f == 10 ? 0x400000 : 0);
-    engine_params.in_gain[IN_ADC0 + 3] = 1.0f;
+    engine_params.in_gain[IN_LINE0 + 2] = 1.0f;
     engine_params.master = 0.5f;
     engine_init();
     run_blocks_drain(700);
     memset((void *)&engine_meters, 0, sizeof engine_meters);
     run_blocks_drain(RING_BLOCKS);
-    CHECK(fabsf(engine_meters.in[IN_ADC0 + 3][1] - 0.5f) < 1e-6f, "in peak %.6f", engine_meters.in[IN_ADC0 + 3][1]);
-    CHECK(engine_meters.in[IN_ADC0 + 3][0] == 0.0f, "in left %.6f", engine_meters.in[IN_ADC0 + 3][0]);
+    CHECK(fabsf(engine_meters.in[IN_LINE0 + 2][1] - 0.5f) < 1e-6f, "in peak %.6f", engine_meters.in[IN_LINE0 + 2][1]);
+    CHECK(engine_meters.in[IN_LINE0 + 2][0] == 0.0f, "in left %.6f", engine_meters.in[IN_LINE0 + 2][0]);
     CHECK(fabsf(engine_meters.out[1] - 0.25f) < 1e-6f, "out peak %.6f", engine_meters.out[1]);
 }
 
@@ -342,7 +343,7 @@ static void test_usb_channel_counts(void) {
     // Record only: the mix still goes to the computer.
     engine_usb_rec_ch = 2;
     for (uint32_t f = 0; f < RING_FRAMES; f++) *rx_ch(f, 2, 0) = s24(0x222222);
-    engine_params.in_gain[IN_ADC0 + 2] = 1.0f;
+    engine_params.in_gain[IN_LINE0 + 1] = 1.0f;
     int32_t rec[BLOCK_FRAMES * 2];
     for (int b = 0; b < 700; b++) {
         run_blocks(1);
@@ -370,25 +371,25 @@ static void test_spdif(void) {
     printf("digital input is input 1: at 48 kHz it passes bit-exact through the resampler; gain applies\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++) { sp_s[f][0] = s24(0x100000); sp_s[f][1] = s24(-0x080000); }
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_init();
     run_blocks_drain(700);
     CHECK(engine_sp.state == SPE_RUN && engine_sp.fs == 48000, "state %u fs %u", engine_sp.state, engine_sp.fs);
     CHECK(sp_lag_check(s24(0x100000), s24(-0x080000)), "DAC %08x %08x", (unsigned)tx_ch(5, 0), (unsigned)tx_ch(5, 1));
-    CHECK(fabsf(engine_meters.in[IN_SPDIF][0] - 0.125f) < 1e-6f, "meter %.6f", engine_meters.in[IN_SPDIF][0]);
+    CHECK(fabsf(engine_meters.in[IN_TV][0] - 0.125f) < 1e-6f, "meter %.6f", engine_meters.in[IN_TV][0]);
     CHECK(engine_sp.restarts == 0 && engine_sp.parity_errors == 0, "restarts %u parity %u", engine_sp.restarts,
           engine_sp.parity_errors);
 
-    engine_params.in_gain[IN_SPDIF] = 0.5f;
+    engine_params.in_gain[IN_TV] = 0.5f;
     run_blocks_drain(400);
     CHECK(tx_ch(5, 0) == s24(0x080000), "half gain DAC L %08x", (unsigned)tx_ch(5, 0));
 
-    engine_params.in_gain[IN_SPDIF] = 0.0f;          // no signal: muted by mixer.c
+    engine_params.in_gain[IN_TV] = 0.0f;          // no signal: muted by mixer.c
     run_blocks_drain(400);
     CHECK(tx_ch(5, 0) == 0 && tx_ch(5, 1) == 0, "off: DAC %08x %08x", (unsigned)tx_ch(5, 0), (unsigned)tx_ch(5, 1));
 
     printf("digital input: no input selected is silent; switching input starts it over\n");
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_params.sp_src = 0;
     run_blocks_drain(50);
     CHECK(engine_sp.state == SPE_OFF && tx_ch(5, 0) == 0, "state %u DAC %08x", engine_sp.state, (unsigned)tx_ch(5, 0));
@@ -404,7 +405,7 @@ static void test_spdif(void) {
     reset_params();
     sp_fn = sine_44k1;
     sp_ratio = 44100.0 * (1 + 120e-6) / 48000.0;
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_init();
     run_blocks_drain(9000);                           // 3 s: past the resampler's fast phase
     CHECK(engine_sp.state == SPE_RUN && engine_sp.fs == 44100, "state %u fs %u", engine_sp.state, engine_sp.fs);
@@ -458,7 +459,7 @@ static void test_spdif(void) {
     printf("USB mute: USB play silent and flushed, record zeros, the digital input plays\n");
     reset_params();
     for (uint32_t f = 0; f < RING_FRAMES; f++) { sp_s[f][0] = s24(0x100000); sp_s[f][1] = s24(0x100000); }
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_params.in_gain[IN_USB] = 1.0f;
     engine_params.usb_mute = 1;
     engine_init();
@@ -482,8 +483,8 @@ static void test_spdif(void) {
 static void test_outputs(void) {
     printf("stereo inputs feed only the front pair; each output's trim applies to it alone\n");
     reset_params();
-    for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 0, 0) = s24(0x200000); *rx_ch(f, 0, 1) = s24(0x200000); }
-    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
+    for (uint32_t f = 0; f < RING_FRAMES; f++) { *rx_ch(f, 1, 0) = s24(0x200000); *rx_ch(f, 1, 1) = s24(0x200000); }
+    engine_params.in_gain[IN_LINE0] = 1.0f;
     engine_params.out_trim[OUT_FR] = 0.5f;
     engine_init();
     run_blocks_drain(700);
@@ -575,7 +576,7 @@ static void test_ac3(void) {
         return;
     }
     reset_params();
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_params.ac3_drc = 0;
     engine_init();
     run_blocks_drain(700);                                 // fade-in on silence
@@ -639,7 +640,7 @@ static void test_ac3(void) {
     // Decoder too slow to keep up (frames dropped): the stream restarts cleanly.
     printf("Dolby Digital: a stalled decoder drops frames and restarts without playing garbage\n");
     reset_params();
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_init();
     run_blocks_drain(700);
     bs_pos = 0;
@@ -673,7 +674,7 @@ static void test_lipsync(void) {
     uint32_t base = 0;
     for (int pass = 0; pass < 2; pass++) {
         reset_params();
-        engine_params.in_gain[IN_SPDIF] = 1.0f;
+        engine_params.in_gain[IN_TV] = 1.0f;
         engine_params.sp_delay = pass ? LIPSYNC_MAX_FRAMES : 0u;   // 250 ms
         engine_init();
         run_blocks_drain(700);
@@ -701,7 +702,7 @@ static void test_lipsync(void) {
 
     printf("lip-sync: changing it while playing restarts cleanly at the new delay\n");
     reset_params();
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_init();
     run_blocks_drain(700);
     bs_pos = 0;
@@ -725,7 +726,7 @@ static void test_lipsync(void) {
     printf("lip-sync: worst case, 640 kbit/s at 32 kHz (3840-byte frames), 250 ms\n");
     if (load_bitstream_file("ac3_32k.spdif")) {
         reset_params();
-        engine_params.in_gain[IN_SPDIF] = 1.0f;
+        engine_params.in_gain[IN_TV] = 1.0f;
         engine_params.sp_delay = 8000u;                      // 250 ms at 32 kHz
         engine_init();
         run_blocks_drain(700);
@@ -749,7 +750,7 @@ static void test_lipsync(void) {
     int32_t lag[2] = { -1, -1 };
     for (int pass = 0; pass < 2; pass++) {
         reset_params();
-        engine_params.in_gain[IN_SPDIF] = 1.0f;
+        engine_params.in_gain[IN_TV] = 1.0f;
         engine_params.sp_delay = pass ? 4800u : 0u;
         engine_init();
         run_blocks_drain(700);
@@ -777,7 +778,7 @@ static void test_lipsync(void) {
 static void test_out_delay(void) {
     printf("per-output delay: each output delayed by its own setting\n");
     reset_params();
-    engine_params.in_gain[IN_ADC0 + 0] = 1.0f;
+    engine_params.in_gain[IN_LINE0] = 1.0f;
     engine_params.out_delay[OUT_FR] = 100u;
     engine_params.out_delay[OUT_FL] = 0u;
     engine_init();
@@ -789,8 +790,8 @@ static void test_out_delay(void) {
         for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
             uint32_t n = i * BLOCK_FRAMES + f;
             sent[n] = s24((int32_t)((n * 2246822519u) >> 12) - 0x80000);
-            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = sent[n];
-            *rx_ch(b * BLOCK_FRAMES + f, 0, 1) = sent[n];
+            *rx_ch(b * BLOCK_FRAMES + f, 1, 0) = sent[n];
+            *rx_ch(b * BLOCK_FRAMES + f, 1, 1) = sent[n];
         }
         run_blocks_drain(1);
         for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
@@ -808,7 +809,7 @@ static void test_out_delay(void) {
 static void test_prologic_pcm(void) {
     printf("Pro Logic on: a centre-panned line input plays from the centre; record stays stereo\n");
     reset_params();
-    engine_params.in_gain[IN_ADC0] = 1.0f;
+    engine_params.in_gain[IN_LINE0] = 1.0f;
     engine_params.pl_mode = PL_MODE_ON;
     engine_init();
     // 1 kHz at amplitude 2^20 / 2^23 (-18 dBFS) on both sides of Line 1: a centre source.
@@ -819,7 +820,7 @@ static void test_prologic_pcm(void) {
         uint32_t b = blk_counter % RING_BLOCKS;
         for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
             int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
-            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = *rx_ch(b * BLOCK_FRAMES + f, 0, 1) = v;
+            *rx_ch(b * BLOCK_FRAMES + f, 1, 0) = *rx_ch(b * BLOCK_FRAMES + f, 1, 1) = v;
         }
         run_blocks_drain(1);
     }
@@ -831,7 +832,7 @@ static void test_prologic_pcm(void) {
         uint32_t b = blk_counter % RING_BLOCKS;
         for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
             int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
-            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = *rx_ch(b * BLOCK_FRAMES + f, 0, 1) = v;
+            *rx_ch(b * BLOCK_FRAMES + f, 1, 0) = *rx_ch(b * BLOCK_FRAMES + f, 1, 1) = v;
         }
         run_blocks(1);
         int32_t r[BLOCK_FRAMES * 2];
@@ -858,7 +859,7 @@ static void test_prologic_pcm(void) {
         uint32_t b = blk_counter % RING_BLOCKS;
         for (uint32_t f = 0; f < BLOCK_FRAMES; f++, n0++) {
             int32_t v = s24((int32_t)lrint(0x100000 * sin(2 * M_PI * 1000.0 * n0 / AUDIO_FS)));
-            *rx_ch(b * BLOCK_FRAMES + f, 0, 0) = *rx_ch(b * BLOCK_FRAMES + f, 0, 1) = v;
+            *rx_ch(b * BLOCK_FRAMES + f, 1, 0) = *rx_ch(b * BLOCK_FRAMES + f, 1, 1) = v;
         }
         run_blocks_drain(1);
     }
@@ -875,7 +876,7 @@ static void prologic_ac3_case(const char *file, uint8_t mode, bool want_active) 
         return;
     }
     reset_params();
-    engine_params.in_gain[IN_SPDIF] = 1.0f;
+    engine_params.in_gain[IN_TV] = 1.0f;
     engine_params.ac3_drc = 0;
     engine_params.pl_mode = mode;
     engine_init();
@@ -908,6 +909,70 @@ static void test_prologic_ac3(void) {
     prologic_ac3_case("ac3_20.spdif", PL_MODE_ON, true);
 }
 
+// ---------------------------------------------------------------------------
+// The TV input: S/PDIF, HDMI or analogue (ADC 1)
+// ---------------------------------------------------------------------------
+static void test_tv_choose(void) {
+    printf("TV source: the one chosen if it has a signal; auto: S/PDIF, then HDMI, then analogue\n");
+    static const struct { tv_src_t m; bool sp, hd, an; tv_play_t want; } t[] = {
+        { TV_SRC_AUTO, true, true, true, TV_PLAY_SPDIF },     { TV_SRC_AUTO, false, true, true, TV_PLAY_HDMI },
+        { TV_SRC_AUTO, false, false, true, TV_PLAY_ANALOGUE }, { TV_SRC_AUTO, false, false, false, TV_PLAY_NONE },
+        { TV_SRC_AUTO, true, false, false, TV_PLAY_SPDIF },   { TV_SRC_SPDIF, false, true, true, TV_PLAY_NONE },
+        { TV_SRC_SPDIF, true, true, true, TV_PLAY_SPDIF },    { TV_SRC_HDMI, true, false, true, TV_PLAY_NONE },
+        { TV_SRC_HDMI, true, true, true, TV_PLAY_HDMI },      { TV_SRC_ANALOGUE, true, true, true, TV_PLAY_ANALOGUE },
+        { TV_SRC_ANALOGUE, true, true, false, TV_PLAY_NONE },
+    };
+    for (unsigned k = 0; k < sizeof t / sizeof t[0]; k++)
+        CHECK(tv_choose(t[k].m, t[k].sp, t[k].hd, t[k].an) == t[k].want, "case %u: got %d", k,
+              tv_choose(t[k].m, t[k].sp, t[k].hd, t[k].an));
+}
+
+static void test_tv_analogue(void) {
+    printf("TV analogue: ADC 1 plays on the TV input (not a line); to digital and back cross-fades\n");
+    reset_params();
+    engine_params.in_gain[IN_TV] = 1.0f;
+    engine_params.in_gain[IN_LINE0] = 1.0f;
+    engine_params.tv_analog = 1;
+    for (uint32_t f = 0; f < RING_FRAMES; f++) {
+        *rx_ch(f, ADC_TV, 0) = s24(0x100000);
+        *rx_ch(f, ADC_TV, 1) = s24(-0x100000);
+    }
+    engine_init();
+    run_blocks_drain(700);
+    memset((void *)&engine_meters, 0, sizeof engine_meters);   // peaks are held until read
+    run_blocks_drain(RING_BLOCKS);
+    CHECK(tx_ch(5, 0) == s24(0x100000) && tx_ch(5, 1) == s24(-0x100000), "analogue: DAC %08x %08x",
+          (unsigned)tx_ch(5, 0), (unsigned)tx_ch(5, 1));
+    CHECK(fabsf(engine_meters.in[IN_TV][0] - 0.125f) < 1e-6f && engine_meters.in[IN_LINE0][0] == 0.0f,
+          "meters TV %.4f Line 1 %.4f", engine_meters.in[IN_TV][0], engine_meters.in[IN_LINE0][0]);
+
+    // The digital input (S/PDIF) carries 0x080000: switch to it.
+    for (uint32_t f = 0; f < RING_FRAMES; f++) sp_s[f][0] = sp_s[f][1] = s24(0x080000);
+    run_blocks_drain(400);                       // the digital input has been measured and runs
+    CHECK(engine_sp.state == SPE_RUN, "S/PDIF state %u", engine_sp.state);
+    engine_params.tv_analog = 0;
+    float prev = (float)tx_ch(RING_FRAMES - 1, 0), step = 0.0f;
+    int blocks = 0;
+    while (tx_ch(5, 0) != s24(0x080000) && blocks < 200) {
+        run_blocks_drain(1);
+        uint32_t b = (blk_counter - 1u) % RING_BLOCKS;
+        for (uint32_t f = 0; f < BLOCK_FRAMES; f++) {
+            float v = (float)tx_ch(b * BLOCK_FRAMES + f, 0);
+            step = fmaxf(step, fabsf(v - prev));
+            prev = v;
+        }
+        blocks++;
+    }
+    printf("  analogue -> digital in %.1f ms, largest step %.4f of full scale\n", blocks * 1000.0 * BLOCK_FRAMES / AUDIO_FS,
+           step / 2147483648.0);
+    CHECK(tx_ch(5, 0) == s24(0x080000), "digital: DAC %08x", (unsigned)tx_ch(5, 0));
+    CHECK(blocks >= 55 && blocks <= 65, "%d blocks (want 60: 20 ms)", blocks);
+    CHECK(step / 2147483648.0 < 0.002, "step %.4f", step / 2147483648.0);
+    engine_params.tv_analog = 1;
+    run_blocks_drain(70);
+    CHECK(tx_ch(5, 0) == s24(0x100000), "back to analogue: DAC %08x", (unsigned)tx_ch(5, 0));
+}
+
 int main(void) {
     srand(1);
     ac3_tables_init();
@@ -926,6 +991,8 @@ int main(void) {
     test_ac3();
     if (bs) test_lipsync();
     test_out_delay();
+    test_tv_choose();
+    test_tv_analogue();
     test_prologic_pcm();
     test_prologic_ac3();
     printf(failures ? "\n%d FAILURE(S)\n" : "\nALL ENGINE TESTS PASSED\n", failures);

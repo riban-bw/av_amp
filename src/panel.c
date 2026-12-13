@@ -169,6 +169,7 @@ void ui_host_status(ui_status_t *st) {
     control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);
     st->ac3 = strncmp(st->spdif_fmt, "Dolby", 5) != 0 ? 0 : (engine_ac3.play == AC3_PLAYING ? 2 : 1);
     st->prologic = engine_pl_active;
+    st->tv_play = (uint8_t)sp.play;
     hdmi_status_t h;
     hdmi_status(&h);
     st->tv = h.tv;

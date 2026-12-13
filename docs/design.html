@@ -91,11 +91,11 @@ main h2 a.hl,main h3 a.hl{color:inherit;text-decoration:none}
 </ul>
 </div>
 </div></aside><main><h1 id="riban-av-amp-design">riban AV Amp — Design</h1>
-<p>An audio-video amplifier that also mixes its line inputs. 5.1 output is supported for Dolby Digital (AC-3). Each output feeds a TPA3116D2 amplifier channel (three stereo modules). Up to four stereo analogue inputs (the number is set when the firmware is built) are converted to 24-bit 48kHz digital audio and summed to a single stereo mix. A class-compliant USB audio interface (44.1 or 48kHz) provides another audio input and output which mirrors the main stereo output mix. A digital input takes the TV's sound over HDMI ARC (Audio Return Channel) or an optical S/PDIF source, PCM or Dolby Digital (AC-3, decoded to the 5.1 outputs). Stereo can be decoded by Dolby Pro Logic to left, centre, right and surround. A HDMI socket allows connection to a TV that provides CEC control (volume and mute) and ARC. Each input has gain and mute. The output has a master level, mute and limit, and each of the six outputs has a trim and a delay (speaker distance). The digital input has a lip-sync delay. It may be controlled from a front panel (2.4-inch display with a dimmable backlight, rotary encoder and button), an IR remote, the TV's remote over HDMI CEC and a USB serial console. If the Pico 2 W is used, WiFi (web UI) and Bluetooth LE may also be used. A 24V d.c. PSU powers everything.</p>
-<p><strong>The Pico makes every clock</strong> (48 kHz). The digital inputs (ARC and optical) each go straight to a GPIO: the Pico recovers the bits with PIO, decodes the frames and converts the audio from the source's clock to its own 48 kHz with an adaptive resampler, so the other inputs and USB never pause. Whichever input has a signal plays, ARC first.</p>
+<p>An audio-video amplifier that also mixes its line inputs. 5.1 output is supported for Dolby Digital (AC-3). Each output feeds a TPA3116D2 amplifier channel (three stereo modules). Up to four stereo analogue inputs (the number is set when the firmware is built) are converted to 24-bit 48kHz digital audio and summed to a single stereo mix: the first is the TV's analogue sound, the rest are line inputs. A class-compliant USB audio interface (44.1 or 48kHz) provides another audio input and output which mirrors the main stereo output mix. The TV input takes the TV's sound from optical S/PDIF, HDMI ARC (Audio Return Channel) or the analogue input, chosen by the user or automatically (the first with a signal of S/PDIF, HDMI, analogue); digital sound may be PCM or Dolby Digital (AC-3, decoded to the 5.1 outputs). Stereo can be decoded by Dolby Pro Logic to left, centre, right and surround. A HDMI socket allows connection to a TV that provides CEC control (volume and mute) and ARC. Each input has gain and mute. The output has a master level, mute and limit, and each of the six outputs has a trim and a delay (speaker distance). The digital input has a lip-sync delay. It may be controlled from a front panel (2.4-inch display with a dimmable backlight, rotary encoder and button), an IR remote, the TV's remote over HDMI CEC and a USB serial console. If the Pico 2 W is used, WiFi (web UI) and Bluetooth LE may also be used. A 24V d.c. PSU powers everything.</p>
+<p><strong>The Pico makes every clock</strong> (48 kHz). The digital inputs (ARC and optical) each go straight to a GPIO: the Pico recovers the bits with PIO, decodes the frames and converts the audio from the source's clock to its own 48 kHz with an adaptive resampler, so the other inputs and USB never pause. The TV input plays the source chosen for it, or in auto the first with a signal of optical S/PDIF, HDMI ARC and the TV's analogue output (ADC 1).</p>
 <p>An <strong>HDMI port with CEC</strong> makes the amplifier the TV's Audio System: the TV's remote sets the master level and mute, and the amplifier starts ARC. The TV's sound arrives over ARC on HDMI pin 14, through a small line receiver (U5). The amplifier has no standby: it is always on.</p>
 <p>It can be controlled from a <strong>front panel</strong> (2.4-inch display and rotary encoder), an <strong>infrared remote</strong>, the <strong>TV remote</strong> (HDMI CEC), <strong>WiFi</strong> (web UI + HTTP API), <strong>Bluetooth LE</strong> and a <strong>USB serial console</strong>. It also appears on a computer as a <strong>class-compliant USB Audio 2.0 interface</strong> at 44.1 or 48 kHz (the computer chooses): stereo playback in, stereo record of the mix out.</p>
-<p>The number of ADC boards (0–4) is a build setting (<code>cmake -DAMP_ADCS=n</code>, default 4); nothing is detected at run time. The digital input ("TV") is input 1, the line inputs follow, USB is last.</p>
+<p>The number of ADC boards (0–4) is a build setting (<code>cmake -DAMP_ADCS=n</code>, default 4); nothing is detected at run time. The TV is input 1 (S/PDIF, HDMI or analogue on ADC 1), the line inputs (ADC 2 up) follow, USB is last.</p>
 <hr />
 <h2 id="1-requirements-and-how-they-are-met">1. Requirements and how they are met</h2>
 <table>
@@ -144,7 +144,11 @@ main h2 a.hl,main h3 a.hl{color:inherit;text-decoration:none}
 </tr>
 <tr>
 <td>Digital input</td>
-<td>HDMI ARC (pin 14, through a self-biased 74HCU04 receiver) on GP13 and an optical TOSLINK receiver on GP10. A PIO machine per line recovers the biphase-mark bits; core 1 decodes the frames and an adaptive resampler converts them to 48 kHz. ARC plays first, then optical. 32–96 kHz, PCM or Dolby Digital.</td>
+<td>HDMI ARC (pin 14, through a self-biased 74HCU04 receiver) on GP13 and an optical TOSLINK receiver on GP10. A PIO machine per line recovers the biphase-mark bits; core 1 decodes the frames and an adaptive resampler converts them to 48 kHz. Which plays: see TV input. 32–96 kHz, PCM or Dolby Digital.</td>
+</tr>
+<tr>
+<td>TV input</td>
+<td>Input 1 takes the TV's sound from optical S/PDIF, HDMI ARC or analogue (ADC 1): a setting (<code>in tv source auto|spdif|hdmi|analogue</code>, default auto). Auto plays the first with a signal of S/PDIF, HDMI, analogue (analogue has no signal detection: it is the fallback); a chosen source plays only while it has a signal. In auto, analogue keeps playing while a digital input that has just appeared is measured, then the engine cross-fades to it over 20 ms.</td>
 </tr>
 <tr>
 <td>HDMI</td>
@@ -178,10 +182,10 @@ main h2 a.hl,main h3 a.hl{color:inherit;text-decoration:none}
      GP9 SCKI 256 fs ─► R23 ─┐  GP14 BCK ─► R24 ─┐  GP15 LRCK ─► R25 ─┐   (GP14/15 read back by the I²S machines)
                              ▼                   ▼                    ▼
                               U2, U3 74LVC245A ──► every converter
-  In 1 ─► ADC 1 ─► DOUT ─► GP4 ┐
-  In 2 ─► ADC 2 ─► DOUT ─► GP5 │   (all PCM1808s slave: MD1 = MD0 = 0)
-  In 3 ─► ADC 3 ─► DOUT ─► GP6 ├─► Pico 2 W ──► GP8  ─► DAC 1 (PCM5102A) ─► Front L/R (RCA)  ─► A2 TPA3116D2 ─► speakers
-  In 4 ─► ADC 4 ─► DOUT ─► GP7 ┘      │    ├─► GP17 ─► DAC 2 ─► Centre, LFE (RCA) ─► A3 TPA3116D2 ─► speakers
+  TV analogue ─► ADC 1 ─► DOUT ─► GP4 ┐
+       Line 1 ─► ADC 2 ─► DOUT ─► GP5 │   (all PCM1808s slave: MD1 = MD0 = 0)
+       Line 2 ─► ADC 3 ─► DOUT ─► GP6 ├─► Pico 2 W ──► GP8  ─► DAC 1 (PCM5102A) ─► Front L/R (RCA)  ─► A2 TPA3116D2 ─► speakers
+       Line 3 ─► ADC 4 ─► DOUT ─► GP7 ┘      │    ├─► GP17 ─► DAC 2 ─► Centre, LFE (RCA) ─► A3 TPA3116D2 ─► speakers
                                       │    └─► GP12 ─► DAC 3 ─► Surround L/R (RCA) ─► A4 TPA3116D2 ─► speakers
   optical ─► TOSLINK receiver (M7) ─► GP10 ┐  PIO receivers, decoded and resampled to 48 kHz on core 1
   HDMI pin 14 (ARC) ─► U5 74HCU04 ─► GP13 ┘  (PCM, or IEC 61937 Dolby Digital decoded on core 1)
@@ -458,7 +462,8 @@ SCL, SDA, RES, DC, CS, BLK, A, B, PUSH, BACK). PUSH is the encoder's push switch
   The UI redraws only between transfers, at up to 25 fps, so frames never tear.</p>
 <p><strong>Menu</strong> (<code>src/ui/ui.c</code>, portable C, no SDK calls). The home screen shows the
 master level in large type, six output meters (front, centre/LFE and surround
-pairs) and a stereo meter pair for each input, labelled TV, 1–4, USB. With
+pairs) and a stereo meter pair for each input, labelled TV, 1–3, USB, spread
+evenly across the width. With
 meters off (<code>display meters off</code>) it shows what the TV input receives and the
 labels only, and the other screens drop their meters. Turning the knob there
 sets the master level and BACK mutes it. A press opens the menu, which lists
@@ -473,11 +478,11 @@ the screens only (their values are inside):</p>
 <tbody>
 <tr>
 <td>Inputs</td>
-<td>TV (the digital input) first (always listed, dim without a signal), the line inputs, then USB while playback is on, with name, L/R meters, gain and mute. Press opens the input strip: Name, Gain, Mute, and for TV which input plays (ARC or optical) and its rate. Name opens a list: the factory name, Custom..., and common sources (TV, Blu-ray, DVD, CD, Streamer, Turntable, Tuner, Radio, Tape, Games console, PC, Laptop, Phone, Tablet, Satellite, Cable box, Media player, Projector, DAC, Microphone, Aux). Custom dials a name in (up to 15 characters): turn through OK, DEL, space, letters, digits and punctuation; press adds, OK saves, BACK cancels.</td>
+<td>TV first (always listed, dim with nothing playing), the line inputs, then USB while playback is on, with name, L/R meters, gain and mute. Press opens the input strip: Name, Gain, Mute, and for TV the Source (Auto, S/PDIF, HDMI, Analogue: turn to change) and what is Playing (S/PDIF or HDMI and its rate, analogue, or no signal). Name opens a list: the factory name, Custom..., and common sources (TV, Blu-ray, DVD, CD, Streamer, Turntable, Tuner, Radio, Tape, Games console, PC, Laptop, Phone, Tablet, Satellite, Cable box, Media player, Projector, DAC, Microphone, Aux). Custom dials a name in (up to 15 characters): turn through OK, DEL, space, letters, digits and punctuation; press adds, OK saves, BACK cancels.</td>
 </tr>
 <tr>
 <td>Output (5.1)</td>
-<td>Level, Mute, Limit (off, −1…−40 dBFS), a trim per output (−20…+10 dB), Dolby compression on/off, Pro Logic off/auto/on (", decoding" while it is), with six meters. "PL" in the status bar while Pro Logic decodes.</td>
+<td>Level, Mute, Limit (off, −1…−40 dBFS), a trim per output (−20…+10 dB), Dolby compression on/off, Pro Logic off/auto/on (", decoding" while it is), with six meters.</td>
 </tr>
 <tr>
 <td>Delay</td>
@@ -485,7 +490,7 @@ the screens only (their values are inside):</p>
 </tr>
 <tr>
 <td>TV</td>
-<td>Which digital input plays (ARC or optical) and its rate, or "no signal"; format (PCM, "Dolby 3/2.1", unsupported); whether USB audio is resampled; TV connection and address, ARC, TV speakers; CEC on/off.</td>
+<td>What the TV input plays and its source setting ("HDMI (Auto)"); which digital input has a signal (ARC or optical) and its rate, or "no signal"; format (PCM, "Dolby 3/2.1", unsupported); whether USB audio is resampled; TV connection and address, ARC, TV speakers; CEC on/off.</td>
 </tr>
 <tr>
 <td>USB audio</td>
@@ -505,6 +510,11 @@ the screens only (their values are inside):</p>
 </tr>
 </tbody>
 </table>
+<p><strong>Status bar</strong> (right to left, each in a fixed place): WiFi (green when
+connected) and Bluetooth (blue with a client connected) on the Pico 2 W; the
+Dolby symbol, amber while Pro Logic decodes (Dolby Digital 2.0 included),
+cyan while Dolby Digital decodes, white while it starts; ARC or S/PDIF when
+that digital input has a signal (green while it plays); TV (HDMI); USB.</p>
 <p>Turning faster takes bigger steps (×2, ×4). Press starts and ends editing a
 value. BACK, or holding the knob for 0.6 s, goes back. After 30 s untouched the
 panel returns home. The menu changes nothing directly: it issues the same text
@@ -670,7 +680,7 @@ JSON carries <code>"wireless": false</code>. The settings layout is the same on 
 <h2 id="3-firmware-architecture">3. Firmware architecture</h2>
 <pre><code>                ┌───────────────────────────── core 1 (RAM only) ─────────────────────────────┐
  SysTick interrupt (mix, 4 per block)  :                                                     │
- PIO0 SM0 ─DMA─► RX raw ring ─► unpack 4 lines ─► Line 1–n L/R┐                                  │
+ PIO0 SM0 ─DMA─► RX raw ring ─► unpack 4 lines ─► Lines, TV L/R┐                                 │
  PIO0 SM1/2 ─DMA─► bit rings ─► decode ─► resample ┬► TV L/R ┼─► × gain ─► Σ FL, Σ FR           │
  USB play ring (SPSC) ─────────────────────────┼► USB L/R ───┘        │ + decoded 5.1 × TV gain
                                    IEC 61937 parser ─► AC-3 frame ─┐  │                         │
@@ -714,7 +724,8 @@ JSON carries <code>"wireless": false</code>. The settings layout is the same on 
   1 ms plus converter delay.</li>
 <li><strong>Signal flow per frame</strong> (float, ±1.0 full scale), for each stereo input
   (TV, Line 1–n, USB):
-  1. <code>L, R = in × gain</code> (gain includes mute);
+  1. <code>L, R = in × gain</code> (gain includes mute); the TV's <code>in</code> is the digital
+     input and ADC 1 cross-faded by <code>tv_analog</code> (20 ms: whichever spdif.c chose);
   2. <code>FL += L</code>, <code>FR += R</code>.</li>
 </ul>
 <p>While the digital input carries Dolby Digital, its PCM path is muted and
@@ -961,8 +972,8 @@ delays.</p>
 <tbody>
 <tr>
 <td>Input</td>
-<td>TV, the digital input (input 1) + <code>AMP_ADCS</code> line inputs + USB (last)</td>
-<td>name, gain (−80…+24 dB), mute, present</td>
+<td>TV (input 1: S/PDIF, HDMI or analogue) + <code>AMP_ADCS</code> − 1 line inputs + USB (last)</td>
+<td>name, gain (−80…+24 dB), mute, present; TV: source (auto, S/PDIF, HDMI, analogue)</td>
 </tr>
 <tr>
 <td>Output</td>
@@ -997,7 +1008,7 @@ delays.</p>
 </tbody>
 </table>
 <ul>
-<li><strong>Defaults</strong>: inputs "TV" (the digital input), "Line 1"–"Line n" and "USB" at 0 dB; master
+<li><strong>Defaults</strong>: inputs "TV" (source auto), "Line 1"–"Line n" and "USB" at 0 dB; master
   −10 dB; limit −3 dBFS; trims 0 dB; delays 0; Dolby DRC on; Pro Logic auto; CEC and ARC on.</li>
 <li>The IR volume keys, the TV remote's volume keys and the home screen's knob
   control the master level.</li>
@@ -1027,12 +1038,13 @@ display [brightness &lt;5-100&gt;] [dim &lt;min&gt;|off] [blank &lt;min&gt;|off]
                                       dim/blank after no touch; silent: no touch and no audio
 wifi &lt;ssid&gt; [password] | wifi on|off|status
 ir list | ir learn &lt;action&gt; | ir clear | ir defaults
-spdif                                 digital inputs: state, input (ARC/optical/none), signal on each, rate, ppm, format (pcm/ac3/other), errors, restarts
+in tv source auto|spdif|hdmi|analogue   TV input source (also optical, arc, analog); auto: S/PDIF, HDMI, analogue
+spdif                                 TV input: source setting, what plays, digital state, input (ARC/optical/none), signal on each, rate, ppm, format (pcm/ac3/other), errors, restarts
 hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]   CEC, ARC, physical address
 save | defaults | reboot
 </code></pre>
 <p>Every command returns <code>ok</code>, <code>err &lt;reason&gt;</code> or a value/JSON line. Input 1 can be
-written <code>1</code> or <code>spdif</code>, the last input its number or <code>usb</code>.</p>
+written <code>1</code> or <code>tv</code> (or <code>spdif</code>), the last input its number or <code>usb</code>.</p>
 <h3 id="51-usb">5.1 USB</h3>
 <ul>
 <li><strong>UAC2 Full Speed, asynchronous.</strong> The device's audio clock is the master and
@@ -1107,7 +1119,7 @@ written <code>1</code> or <code>spdif</code>, the last input its number or <code
 <td>Selected input (or master) mute toggle</td>
 </tr>
 <tr>
-<td>1, 2–5, 6</td>
+<td>1, 2–4, 5</td>
 <td>Select input 1 (TV), the lines, USB (in input order)</td>
 </tr>
 <tr>
@@ -1125,7 +1137,7 @@ written <code>1</code> or <code>spdif</code>, the last input its number or <code
 <li>The settings blob (mix state, names, WiFi credentials, IR map, USB format,
   backlight brightness, dim and blanking times, meters on/off, CEC options and physical address
   override, output trims and delays, lip-sync, Dolby DRC, Pro Logic mode) has a magic number, a
-  version (now 13: Pro Logic; 12: blanking, meters, 15-character names) and
+  version (now 14: TV input sources, ADC 1 the TV's analogue input; 13: Pro Logic; 12: blanking, meters, 15-character names) and
   a CRC32, in one 4 KiB flash sector below BTstack's bond store.</li>
 <li>Saving happens <strong>3 s after the last change</strong>, or immediately with <code>save</code>.
   While USB audio streams, saving waits (up to 5 minutes) because the flash
@@ -1183,7 +1195,7 @@ test/                     host tests: engine (+ Dolby Digital over IEC 61937, Pr
 <hr />
 <h2 id="8-assumptions-made">8. Assumptions made</h2>
 <ol>
-<li><strong>Stereo inputs, 5.1 output</strong>: TV, the digital input (input 1), the line inputs and USB
+<li><strong>Stereo inputs, 5.1 output</strong>: TV (input 1), the line inputs and USB
    playback (last) mix into the front pair only (confirmed). The only upmix is
    Pro Logic (§3.9), which decodes matrix-encoded surround; there is <strong>no bass
    management</strong> (nothing is redirected to LFE): LFE carries only Dolby
@@ -1237,7 +1249,8 @@ test/                     host tests: engine (+ Dolby Digital over IEC 61937, Pr
     (confirmed), 0–250 ms. Changing lip-sync during Dolby Digital gives a
     short gap.</li>
 <li><strong>ADC count</strong> is fixed at build time (<code>AMP_ADCS</code>, default 4); boards fill
-    lines from ADC 1 up.</li>
+    from ADC 1 up. ADC 1 is the TV's analogue input, ADC 2–4 Line 1–3; with
+    <code>AMP_ADCS=0</code> the TV has no analogue source.</li>
 <li><strong>Display</strong>: "audio" for blank-when-silent means any input or output meter
     above −60 dBFS. Defaults: dim 5 min, blank when idle OFF, blank when silent
     10 min, meters on. "TV" replaces "S/P" as the digital input's label, and
@@ -1368,7 +1381,7 @@ test/                     host tests: engine (+ Dolby Digital over IEC 61937, Pr
 </tr>
 <tr>
 <td>HDMI</td>
-<td>Samsung, LG and Sony TVs if possible: <code>hdmi</code> shows the TV connected and the right physical address; the TV lists "riban AV Amp" as a receiver; the TV remote's volume moves the master and the TV shows the level; with the TV set to PCM, TV sound plays on input 1 (<code>spdif</code> shows <code>input=ARC</code>) and takes over from optical; set to "auto"/"bitstream", the TV sends Dolby Digital and it plays in 5.1; unplugging the HDMI cable shows <code>tv=none</code> within 4 s; TV off leaves the amplifier running. Scope CEC timing against the specification.</td>
+<td>Samsung, LG and Sony TVs if possible: <code>hdmi</code> shows the TV connected and the right physical address; the TV lists "riban AV Amp" as a receiver; the TV remote's volume moves the master and the TV shows the level; with the TV set to PCM, TV sound plays on input 1 (<code>spdif</code> shows <code>plays=HDMI</code>); with source auto, optical takes over from it when it has a signal, and analogue plays when neither has; set to "auto"/"bitstream", the TV sends Dolby Digital and it plays in 5.1; unplugging the HDMI cable shows <code>tv=none</code> within 4 s; TV off leaves the amplifier running. Scope CEC timing against the specification.</td>
 </tr>
 </tbody>
 </table>

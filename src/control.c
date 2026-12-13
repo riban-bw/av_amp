@@ -174,9 +174,16 @@ static void json_input(sb_t *s, int i) {
     const mix_input_t *in = &mixer.in[i];
     sb_printf(s, "{\"n\":%d,\"name\":", i + 1);
     sb_json_str(s, in->name);
-    sb_printf(s, ",\"present\":%s,\"usb\":%s,\"spdif\":%s,\"gain\":%.1f,\"mute\":%s}",
-              b2s(mixer_in_present[i]), b2s(i == (int)IN_USB), b2s(i == (int)IN_SPDIF), (double)in->gain_db,
+    sb_printf(s, ",\"present\":%s,\"usb\":%s,\"spdif\":%s,\"gain\":%.1f,\"mute\":%s",
+              b2s(mixer_in_present[i]), b2s(i == (int)IN_USB), b2s(i == (int)IN_TV), (double)in->gain_db,
               b2s(in->mute));
+    if (i == (int)IN_TV) {   // the TV: its source setting and what plays
+        spdif_status_t sp;
+        spdif_status(&sp);
+        sb_printf(s, ",\"source\":\"%s\",\"plays\":\"%s\",\"analogue\":%s", mixer_tv_src_names[mixer.tv_src % TV_SRC_N],
+                  mixer_tv_play_name(sp.play), b2s(HAVE_TV_ANALOGUE));
+    }
+    sb_printf(s, "}");
 }
 
 static void json_output(sb_t *s) {
@@ -314,7 +321,7 @@ static bool err(sb_t *s, const char *msg) {
 // in <n|tv|spdif|usb> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]
 static bool cmd_in(args_t *a, sb_t *s) {
     int i = a->n >= 2 ? mixer_input_parse(a->tok[1]) : -1;
-    if (i < 0) return err(s, "usage: in <n|tv|usb> ...  (1 = TV (ARC/optical), then the lines, USB last)");
+    if (i < 0) return err(s, "usage: in <n|tv|usb> ...  (1 = TV (S/PDIF, HDMI or analogue), then the lines, USB last)");
     if (a->n == 2) { json_input(s, i); return true; }
     mix_input_t *in = &mixer.in[i];
     const char *what = a->tok[2];
@@ -333,12 +340,17 @@ static bool cmd_in(args_t *a, sb_t *s) {
     } else if (strcmp(what, "mute") == 0) {
         if (!parse_onoff(v, in->mute, &in->mute)) return err(s, "on|off|toggle");
         sb_printf(s, "ok %s", in->mute ? "on" : "off");
+    } else if (strcmp(what, "source") == 0 && i == (int)IN_TV) {
+        int m = mixer_tv_src_parse(v);
+        if (m < 0) return err(s, HAVE_TV_ANALOGUE ? "auto|spdif|hdmi|analogue" : "auto|spdif|hdmi (no ADC 1: no analogue)");
+        mixer.tv_src = (uint8_t)m;
+        sb_printf(s, "ok %s", mixer_tv_src_names[m]);
     } else if (strcmp(what, "name") == 0) {
         set_name(in->name, a->rest[3]);
         if (!in->name[0]) mixer_default_name(i, in->name, NAME_LEN);   // empty: back to the factory name
         sb_printf(s, "ok");
     } else {
-        return err(s, "gain|mute|name");
+        return err(s, i == (int)IN_TV ? "gain|mute|name|source" : "gain|mute|name");
     }
     changed();
     return true;
@@ -639,9 +651,9 @@ static bool cmd_spdif(args_t *a, sb_t *s) {
     spdif_status_t sp;
     spdif_status(&sp);
     const usb_audio_status_t *u = usb_audio_status();
-    sb_printf(s, "ok state=%s input=%s arc=%s optical=%s fs=%lu ppm=%+.1f format=%s errors=%lu restarts=%lu "
+    sb_printf(s, "ok tv_source=%s plays=%s state=%s input=%s arc=%s optical=%s fs=%lu ppm=%+.1f format=%s errors=%lu restarts=%lu "
                  "usb=%s switches=%lu",
-              spdif_state_name(sp.state), spdif_src_name(sp.src), sp.signal[SP_ARC] ? "signal" : "none",
+              mixer_tv_src_names[mixer.tv_src % TV_SRC_N], mixer_tv_play_name(sp.play), spdif_state_name(sp.state), spdif_src_name(sp.src), sp.signal[SP_ARC] ? "signal" : "none",
               sp.signal[SP_OPT] ? "signal" : "none", (unsigned long)sp.fs, (double)sp.ppm, spdif_format(),
               (unsigned long)sp.errors, (unsigned long)engine_sp.restarts,
               u->ok ? (u->resampling ? "ok (resampled)" : "ok") : "muted (not 44.1/48 kHz)", (unsigned long)sp.switches);
@@ -688,14 +700,15 @@ static bool cmd_hdmi(args_t *a, sb_t *s) {
 static const char help_text[] =
     "commands (inputs are stereo; the output is 5.1):\n"
     "  status | state | meters | help\n"
-    "  in <n|tv|usb> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]   (1 = TV (ARC/optical), then lines, USB last; empty name = default)\n"
+    "  in <n|tv|usb> [gain <dB>|up|down|off] [mute on|off|toggle] [name <text>]   (1 = TV, then lines, USB last; empty name = default)\n"
+    "  in tv source auto|spdif|hdmi|analogue   (TV sound from; auto: the first with a signal of S/PDIF, HDMI, analogue)\n"
     "  master <dB>|up|down|mute|unmute|toggle\n"
     "  out [gain <dB>] [mute on|off|toggle] [limit <-40..0>|off]   (all six outputs)\n"
     "  out trim <fl|fr|c|lfe|sl|sr|all> <-20..10>|up|down          (speaker levels)\n"
     "  delay [lipsync <0..250>|up|down]                            (Dolby Digital delay, ms, for the picture)\n"
     "  delay <fl|fr|c|lfe|sl|sr|all> <0..20>|up|down               (speaker distance, ms)\n"
     "  select <n|spdif|usb>|next|prev|master                       (IR selection)\n"
-    "  spdif                                                       (digital inputs: ARC, optical)\n"
+    "  spdif                                                       (TV input: source, ARC, optical)\n"
     "  ac3 [drc on|off]                                            (Dolby Digital decoder)\n"
     "  prologic [off|auto|on]               (stereo to L/C/R + surround; auto: Dolby Surround marked Dolby Digital 2.0)\n"
     "  hdmi [cec on|off] [arc on|off] [pa auto|a.b.c.d]            (TV control)\n"

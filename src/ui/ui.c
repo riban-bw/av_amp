@@ -30,6 +30,9 @@
 #define C_MG     RGB(60, 200, 110)
 #define C_MY     RGB(240, 200, 60)
 #define C_MR     RGB(235, 70, 60)
+#define C_PL     RGB(255, 170, 0)     // Dolby symbol: Pro Logic (amber)
+#define C_DD     RGB(40, 200, 235)    // Dolby symbol: Dolby Digital (cyan)
+#define C_BT     RGB(40, 130, 255)    // Bluetooth connected (blue)
 
 #define TOP      24          // content starts below the title bar
 #define ROW_H    24
@@ -103,10 +106,17 @@ static void fmt_db(char *b, size_t n, float db) {
     else snprintf(b, n, "%.1f", (double)db);
 }
 
-// Short input label: "TV" (the S/PDIF input), line "1".."4", "USB".
+// Short input label: "TV", line "1".."3", "USB".
 static const char *in_tag(int i) {
     static const char *const tags[] = { "1", "2", "3", "4", "5", "6", "7", "8" };
-    return i == (int)IN_USB ? "USB" : (i == (int)IN_SPDIF ? "TV" : tags[i - (int)IN_ADC0]);
+    return i == (int)IN_USB ? "USB" : (i == (int)IN_TV ? "TV" : tags[i - (int)IN_LINE0]);
+}
+
+// Centre of input i's place in the home screen's input strip: the inputs
+// share the width evenly (52 px each with six).
+static int in_x(int i) {
+    int step = (GFX_W - 8) / (int)N_IN;
+    return 2 + step / 2 + i * step;
 }
 
 // "44.1 kHz", "48 kHz"
@@ -119,7 +129,7 @@ static void fmt_khz(char *b, size_t n, uint32_t fs) {
 // and S/PDIF (always listed, so its gain can be set before a source is playing).
 static int input_items(int *out) {
     int n = 0;
-    for (int i = 0; i < (int)N_IN; i++) if (mixer_in_present[i] || i == (int)IN_SPDIF) out[n++] = i;
+    for (int i = 0; i < (int)N_IN; i++) if (mixer_in_present[i] || i == (int)IN_TV) out[n++] = i;
     return n;
 }
 
@@ -136,11 +146,11 @@ typedef struct {
 } row_t;
 
 enum {   // row ids
-    P_GAIN, P_MUTE, P_SIG, P_NAME,
+    P_GAIN, P_MUTE, P_SIG, P_NAME, P_SRC,
     O_GAIN, O_MUTE, O_LIMIT, O_TRIM0, O_TRIM_LAST = O_TRIM0 + N_OUT - 1, O_DRC, O_PL,
     L_LIPSYNC, L_CH0, L_CH_LAST = L_CH0 + N_OUT - 1,
     M_INPUTS, M_OUTPUT, M_DELAY, M_TV, M_USB, M_INFO, M_NET, M_DISP,
-    T_SPDIF, T_FMT, T_CLOCK, T_USBFS, T_TV, T_ARC, T_SAM, T_CEC,
+    T_PLAY, T_SPDIF, T_FMT, T_CLOCK, T_USBFS, T_TV, T_ARC, T_SAM, T_CEC,
     D_BRIGHT, D_DIM, D_BLANK, D_SILENT, D_METERS,
     NM_DEFAULT, NM_CUSTOM,
     U_REC, U_PLAY, U_BITS, U_APPLY,
@@ -191,18 +201,22 @@ static void build_strip_rows(void) {
     snprintf(nr->value, sizeof nr->value, "%s", in->name);
     level_value(add(R_VALUE, P_GAIN, "Gain"), in->gain_db);
     onoff(add(R_TOGGLE, P_MUTE, "Mute"), in->mute, C_MUTE);
-    if (F->idx == (int)IN_SPDIF) {
+    if (F->idx == (int)IN_TV) {
         ui_status_t st;
         ui_host_status(&st);
-        row_t *r = add(R_INFO, P_SIG, "Signal");
-        if (st.spdif_on) {
+        row_t *r = add(R_VALUE, P_SRC, "Source");
+        snprintf(r->value, sizeof r->value, "%s", mixer_tv_src_labels[mixer.tv_src % TV_SRC_N]);
+        r = add(R_INFO, P_SIG, "Playing");
+        if (st.tv_play == TV_PLAY_SPDIF || st.tv_play == TV_PLAY_HDMI) {
             char khz[16];
             fmt_khz(khz, sizeof khz, st.spdif_fs);
-            snprintf(r->value, sizeof r->value, "%s, %s", st.spdif_src, khz);
+            snprintf(r->value, sizeof r->value, "%s, %s", mixer_tv_play_name((tv_play_t)st.tv_play), khz);
+        } else if (st.tv_play == TV_PLAY_ANALOGUE) {
+            snprintf(r->value, sizeof r->value, "analogue");
         } else {
-            snprintf(r->value, sizeof r->value, "%s", st.spdif_signal ? "starting" : "none");
+            snprintf(r->value, sizeof r->value, "%s", st.spdif_signal ? "starting" : "no signal");
         }
-        r->vcol = st.spdif_on ? C_OK : C_DIM;
+        r->vcol = st.tv_play != TV_PLAY_NONE ? C_OK : C_DIM;
     }
 }
 
@@ -267,7 +281,11 @@ static void build_rows(void) {
     }
     case S_TV: {
         ui_host_status(&st);
-        row_t *r = add(R_INFO, T_SPDIF, "Digital in");
+        row_t *r = add(R_INFO, T_PLAY, "TV sound");
+        snprintf(r->value, sizeof r->value, "%s (%s)", mixer_tv_play_name((tv_play_t)st.tv_play),
+                 mixer_tv_src_labels[mixer.tv_src % TV_SRC_N]);
+        r->vcol = st.tv_play != TV_PLAY_NONE ? C_OK : C_DIM;
+        r = add(R_INFO, T_SPDIF, "Digital in");
         if (st.spdif_on) {
             char khz[16];
             fmt_khz(khz, sizeof khz, st.spdif_fs);
@@ -404,6 +422,10 @@ static void adjust(int id, int v) {
         if (id == P_GAIN) {
             float g = in->gain_db <= GAIN_MIN_DB && st > 0 ? -60.0f : in->gain_db + st;
             cmd("in %d gain %.1f", n, (double)clampf(g, GAIN_MIN_DB, IN_GAIN_MAX_DB));
+        } else if (id == P_SRC) {   // auto, S/PDIF, HDMI, analogue (if fitted)
+            int last = HAVE_TV_ANALOGUE ? (int)TV_SRC_ANALOGUE : (int)TV_SRC_HDMI;
+            int m = (int)mixer.tv_src + (v > 0 ? 1 : -1);
+            cmd("in tv source %s", mixer_tv_src_names[m < 0 ? 0 : (m > last ? last : m)]);
         }
         break;
     }
@@ -749,16 +771,17 @@ static void title_bar(const char *title) {
     const int x_wifi = GFX_W - 6 - icon_wifi.w;
     const int x_bt = x_wifi - GAP - icon_bt.w;
     const int x_dd = (st.wireless ? x_bt : GFX_W - 6 + GAP) - GAP - icon_dolby.w;
-    const int x_pl = x_dd - GAP - gfx_text_w(&font_sm, "PL");
-    const int x_dig = x_pl - GAP - gfx_text_w(&font_sm, "S/PDIF");
+    const int x_dig = x_dd - GAP - gfx_text_w(&font_sm, "S/PDIF");
     const int x_tv = x_dig - GAP - gfx_text_w(&font_sm, "TV");
     const int x_usb = x_tv - GAP - gfx_text_w(&font_sm, "USB");
     if (st.wireless) {
         gfx_icon(&icon_wifi, x_wifi, 11 - icon_wifi.h / 2, strcmp(st.wifi, "connected") == 0 ? C_OK : C_DIM);
-        gfx_icon(&icon_bt, x_bt, 11 - icon_bt.h / 2, st.ble ? C_OK : C_DIM);
+        gfx_icon(&icon_bt, x_bt, 11 - icon_bt.h / 2, st.ble ? C_BT : C_DIM);
     }
-    if (st.ac3) gfx_icon(&icon_dolby, x_dd, 11 - icon_dolby.h / 2, st.ac3 == 2 ? C_OK : C_TEXT);
-    if (st.prologic) gfx_text(&font_sm, x_pl, 16, "PL", C_OK);
+    // Dolby: amber while Pro Logic decodes (Dolby Digital 2.0 included), cyan
+    // while Dolby Digital decodes, white while it starts.
+    if (st.prologic) gfx_icon(&icon_dolby, x_dd, 11 - icon_dolby.h / 2, C_PL);
+    else if (st.ac3) gfx_icon(&icon_dolby, x_dd, 11 - icon_dolby.h / 2, st.ac3 == 2 ? C_DD : C_TEXT);
     if (st.spdif_signal) {
         const char *d = strcmp(st.spdif_src, "ARC") == 0 ? "ARC" : "S/PDIF";
         gfx_text(&font_sm, x_dig, 16, d, st.spdif_on ? C_OK : C_TEXT);
@@ -835,15 +858,18 @@ static void draw_home(void) {
         ui_host_status(&st);
         char src[64], khz[16];
         fmt_khz(khz, sizeof khz, st.spdif_fs);
-        if (st.spdif_on)
-            snprintf(src, sizeof src, "%s: %s %s, %s", mixer.in[IN_SPDIF].name, st.spdif_src, st.spdif_fmt, khz);
-        else snprintf(src, sizeof src, "%s: %s", mixer.in[IN_SPDIF].name, st.spdif_signal ? "starting" : "no signal");
-        gfx_text_fit(&font_md, 12, 176, src, GFX_W - 24, st.spdif_on ? C_TEXT : C_DIM);
+        if (st.tv_play == TV_PLAY_ANALOGUE)
+            snprintf(src, sizeof src, "%s: analogue", mixer.in[IN_TV].name);
+        else if (st.tv_play != TV_PLAY_NONE)
+            snprintf(src, sizeof src, "%s: %s %s, %s", mixer.in[IN_TV].name,
+                     mixer_tv_play_name((tv_play_t)st.tv_play), st.spdif_fmt, khz);
+        else snprintf(src, sizeof src, "%s: %s", mixer.in[IN_TV].name, st.spdif_signal ? "starting" : "no signal");
+        gfx_text_fit(&font_md, 12, 176, src, GFX_W - 24, st.tv_play != TV_PLAY_NONE ? C_TEXT : C_DIM);
         gfx_hline(8, 188, GFX_W - 16, C_LINE);
         for (int i = 0; i < (int)N_IN; i++) {
             bool present = mixer_in_present[i];
             uint16_t lc = present ? (mixer.in[i].mute ? C_MUTE : C_TEXT) : C_LINE;
-            gfx_text_c(&font_sm, 28 + i * 52, 222, in_tag(i), lc);
+            gfx_text_c(&font_sm, in_x(i), 222, in_tag(i), lc);
         }
         return;
     }
@@ -864,8 +890,8 @@ static void draw_home(void) {
     // Input activity strip: a stereo pair per input
     gfx_hline(8, 188, GFX_W - 16, C_LINE);
     for (int i = 0; i < (int)N_IN; i++) {
-        // Six pairs across the screen, each labelled underneath (red when muted).
-        int bx = 18 + i * 52;
+        // A pair per input spread across the screen, each labelled underneath (red when muted).
+        int bx = in_x(i) - 10;
         bool present = mixer_in_present[i];
         bool muted = mixer.in[i].mute;
         if (present) {

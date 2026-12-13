@@ -266,28 +266,34 @@ void settings_mark_dirty(void) {}
 bool settings_save_now(void) { return true; }
 
 void hw_refresh_presence(void) {
-    for (uint32_t i = 0; i < N_ADC; i++) mixer_in_present[IN_ADC0 + i] = true;
+    for (uint32_t i = 0; i < N_LINE; i++) mixer_in_present[IN_LINE0 + i] = true;
     mixer_in_present[IN_USB] = settings.usb_play_ch != 0;
 }
 
-// Simulated digital inputs: a signal on ARC and/or optical (ARC plays first),
-// at a rate, resampled to the mixer's 48 kHz.
+// Simulated TV input: a signal on ARC and/or optical at a rate, resampled to
+// the mixer's 48 kHz, or the analogue input (ADC 1), chosen as spdif.c does
+// (tv_choose; a digital input plays at once here, without measuring it first).
 static bool spdif_arc = true, spdif_opt, spdif_ac3;
 static uint32_t spdif_fs = 48000, usb_fs = 48000;
 static uint32_t spdif_switches;
 static int spdif_src = -1;
+static tv_play_t tv_play;
 static void spdif_sim(void) {
-    int src = !clock_ok ? -1 : (spdif_arc ? (int)SP_ARC : (spdif_opt ? (int)SP_OPT : -1));
+    tv_play = !clock_ok ? TV_PLAY_NONE
+            : tv_choose((tv_src_t)mixer.tv_src, spdif_opt, spdif_arc, HAVE_TV_ANALOGUE);
+    int src = tv_play == TV_PLAY_SPDIF ? (int)SP_OPT : tv_play == TV_PLAY_HDMI ? (int)SP_ARC : -1;
     if (src != spdif_src) spdif_switches++;
     spdif_src = src;
-    mixer_in_present[IN_SPDIF] = src >= 0;
+    engine_params.sp_src = (uint8_t)(src + 1);
+    engine_params.tv_analog = tv_play == TV_PLAY_ANALOGUE;
+    mixer_in_present[IN_TV] = tv_play != TV_PLAY_NONE;
     const uint32_t clock_fs = AUDIO_FS;     // the Pico is always the clock master
     engine_params.usb_mute = 0;
     usb_st.usb_fs = usb_fs;
     usb_st.clock_fs = clock_fs;
     usb_st.ok = true;
     usb_st.resampling = clock_fs != usb_fs;
-    bool dd = spdif_ac3 && mixer_in_present[IN_SPDIF] && spdif_fs <= 48000;
+    bool dd = spdif_ac3 && src >= 0 && spdif_fs <= 48000;
     engine_ac3.bitstream = dd;
     engine_ac3.data_type = dd ? 1 : 0;
     engine_ac3.play = dd ? AC3_PLAYING : AC3_IDLE;
@@ -309,6 +315,7 @@ void spdif_status(spdif_status_t *s) {
     s->fs = spdif_src >= 0 ? spdif_fs : 0;
     s->ppm = spdif_src >= 0 ? 37.5f : 0.0f;
     s->switches = spdif_switches;
+    s->play = tv_play;
 }
 const char *spdif_state_name(spdif_state_t s) {
     return s == SPDIF_ACTIVE ? "active" : (s == SPDIF_ACQUIRING ? "acquiring" : "none");
@@ -408,6 +415,7 @@ void ui_host_status(ui_status_t *st) {
     control_spdif_desc(st->spdif_fmt, sizeof st->spdif_fmt);
     st->ac3 = strncmp(st->spdif_fmt, "Dolby", 5) != 0 ? 0 : (engine_ac3.play == AC3_PLAYING ? 2 : 1);
     st->prologic = engine_pl_active;
+    st->tv_play = (uint8_t)sp.play;
     hdmi_status_t h;
     hdmi_status(&h);
     st->tv = h.tv;
@@ -427,6 +435,7 @@ static float sig_target[N_IN];
 static bool signals_on = true;
 
 static void simulate_audio(void) {
+    spdif_sim();   // follows the TV source setting, as spdif.c polls it
     // No audio clock: the converters and the engine (paced by the ADC DMA) stop,
     // so nothing is processed and every meter falls to silence.
     if (!clock_ok) {
@@ -445,7 +454,7 @@ static void simulate_audio(void) {
             sig_level[i][s] += (sig_target[i] - sig_level[i][s]) * 0.3f;
             float raw = (signals_on && mixer_in_present[i]) ? sig_level[i][s] * wob : 0.0f;
             if (i == (int)IN_USB && engine_params.usb_mute) raw = 0.0f;   // clocks not at 44.1/48 kHz
-            if (i == (int)IN_SPDIF && engine_ac3.play == AC3_PLAYING) raw = 0.0f;   // goes to all six below
+            if (i == (int)IN_TV && engine_ac3.play == AC3_PLAYING) raw = 0.0f;   // goes to all six below
             float v = raw * engine_params.in_gain[i];
             engine_meters.in[i][s] = v;
             e[s] += v * v;
@@ -456,7 +465,7 @@ static void simulate_audio(void) {
     if (engine_ac3.play == AC3_PLAYING && signals_on) {
         static const float lvl[N_OUT] = { 0.25f, 0.25f, 0.35f, 0.3f, 0.12f, 0.12f };
         for (int c = 0; c < (int)N_OUT; c++)
-            dd[c] = lvl[c] * (0.7f + 0.3f * js_random()) * engine_params.in_gain[IN_SPDIF];
+            dd[c] = lvl[c] * (0.7f + 0.3f * js_random()) * engine_params.in_gain[IN_TV];
     }
     // Pro Logic (on; the simulated Dolby Digital is 3/2.1, never decoded): for
     // uncorrelated programme the passive matrix, C and S at half the L+R power,

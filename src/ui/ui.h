@@ -33,6 +33,7 @@ typedef struct {
     char spdif_fmt[24];      // "PCM", "Dolby 3/2.1", "unsupported", "" (control_spdif_desc)
     uint8_t ac3;             // Dolby Digital: 0 none, 1 detected (starting), 2 decoding
     bool prologic;           // Pro Logic is decoding stereo to surround
+    uint8_t tv_play;         // what the TV input plays: tv_play_t (mixer.h)
     bool usb_ok;             // USB audio runs (clocks at 44.1 or 48 kHz)
     bool usb_resampling;     // ... resampled: the computer chose the other rate
     // HDMI

@@ -1,6 +1,6 @@
 // Mixer model (core 0): user-facing parameters -> engine targets.
 //
-// N_IN stereo inputs (S/PDIF, Line 1-n from the ADCs, USB) summed into the front
+// N_IN stereo inputs (TV, Line 1-n from the ADCs, USB) summed into the front
 // pair of a 5.1 output with a master level, mute and output limit; a Dolby
 // Digital stream on S/PDIF feeds all six outputs. Each output has a trim
 // (speaker level). There is no pan, balance, bus or routing.
@@ -19,6 +19,23 @@
 #define TRIM_MIN_DB     (-20.0f)  // per-output speaker trim
 #define TRIM_MAX_DB     10.0f
 
+// The TV input's source: a setting, and what plays.
+typedef enum { TV_SRC_AUTO, TV_SRC_SPDIF, TV_SRC_HDMI, TV_SRC_ANALOGUE, TV_SRC_N } tv_src_t;
+typedef enum { TV_PLAY_NONE, TV_PLAY_SPDIF, TV_PLAY_HDMI, TV_PLAY_ANALOGUE } tv_play_t;
+
+// The source the TV input should take: the one chosen, if it has a signal
+// (analogue always counts, if fitted: it has no signal detection); auto takes
+// the first with a signal of S/PDIF (optical), HDMI (ARC), analogue.
+static inline tv_play_t tv_choose(tv_src_t mode, bool spdif, bool hdmi, bool analogue) {
+    switch (mode) {
+    case TV_SRC_SPDIF: return spdif ? TV_PLAY_SPDIF : TV_PLAY_NONE;
+    case TV_SRC_HDMI: return hdmi ? TV_PLAY_HDMI : TV_PLAY_NONE;
+    case TV_SRC_ANALOGUE: return analogue ? TV_PLAY_ANALOGUE : TV_PLAY_NONE;
+    default:
+        return spdif ? TV_PLAY_SPDIF : hdmi ? TV_PLAY_HDMI : analogue ? TV_PLAY_ANALOGUE : TV_PLAY_NONE;
+    }
+}
+
 typedef struct {
     char name[NAME_LEN];
     float gain_db;
@@ -34,7 +51,8 @@ typedef struct {
 } mix_output_t;
 
 typedef struct {
-    mix_input_t in[N_IN];       // S/PDIF (input 1), Line 1..N_ADC, USB (last)
+    mix_input_t in[N_IN];       // TV (input 1), Line 1..N_LINE, USB (last)
+    uint8_t tv_src;             // TV input source: tv_src_t
     mix_output_t out;
     bool ac3_drc;               // Dolby Digital: apply the stream's dynamic range control
     float lipsync_ms;           // S/PDIF input delay (picture catch-up), 0..LIPSYNC_MAX_MS
@@ -64,6 +82,15 @@ int mixer_input_parse(const char *s);
 
 // Output channel by name (fl, fr, c, lfe, sl, sr) or number 1-6; -1 if invalid.
 int mixer_output_parse(const char *s);
+
+// TV source setting names: command words ("auto", "spdif", "hdmi", "analogue")
+// and labels ("Auto", "S/PDIF", "HDMI", "Analogue"); what plays ("S/PDIF",
+// "HDMI", "analogue", "none"). Parse accepts optical, arc, analog too; -1 if
+// invalid (analogue without an ADC 1 included).
+extern const char *const mixer_tv_src_names[TV_SRC_N];
+extern const char *const mixer_tv_src_labels[TV_SRC_N];
+const char *mixer_tv_play_name(tv_play_t p);
+int mixer_tv_src_parse(const char *s);
 
 // Pro Logic mode names ("off", "auto", "on") and parse (-1 if invalid).
 extern const char *const mixer_pl_names[3];

@@ -29,7 +29,7 @@ float mixer_db_to_lin(float db) {
 
 int mixer_input_parse(const char *s) {
     if (strcmp(s, "usb") == 0) return (int)IN_USB;
-    if (strcmp(s, "spdif") == 0 || strcmp(s, "tv") == 0) return (int)IN_SPDIF;
+    if (strcmp(s, "spdif") == 0 || strcmp(s, "tv") == 0) return (int)IN_TV;   // "spdif": its old name
     char *end;
     long n = strtol(s, &end, 10);
     if (*end || n < 1 || n > (long)N_IN) return -1;
@@ -42,6 +42,28 @@ int mixer_output_parse(const char *s) {
     long n = strtol(s, &end, 10);
     if (*end || n < 1 || n > (long)N_OUT) return -1;
     return (int)n - 1;
+}
+
+const char *const mixer_tv_src_names[TV_SRC_N] = { "auto", "spdif", "hdmi", "analogue" };
+const char *const mixer_tv_src_labels[TV_SRC_N] = { "Auto", "S/PDIF", "HDMI", "Analogue" };
+
+const char *mixer_tv_play_name(tv_play_t p) {
+    switch (p) {
+    case TV_PLAY_SPDIF: return "S/PDIF";
+    case TV_PLAY_HDMI: return "HDMI";
+    case TV_PLAY_ANALOGUE: return "analogue";
+    default: return "none";
+    }
+}
+
+int mixer_tv_src_parse(const char *s) {
+    int m = -1;
+    for (int k = 0; k < (int)TV_SRC_N; k++) if (strcmp(s, mixer_tv_src_names[k]) == 0) m = k;
+    if (strcmp(s, "optical") == 0) m = TV_SRC_SPDIF;
+    if (strcmp(s, "arc") == 0) m = TV_SRC_HDMI;
+    if (strcmp(s, "analog") == 0) m = TV_SRC_ANALOGUE;
+    if (m == TV_SRC_ANALOGUE && !HAVE_TV_ANALOGUE) return -1;
+    return m;
 }
 
 const char *const mixer_pl_names[3] = { "off", "auto", "on" };
@@ -59,9 +81,9 @@ const char *const mixer_name_presets[] = {
 const int mixer_name_preset_count = (int)(sizeof mixer_name_presets / sizeof mixer_name_presets[0]);
 
 void mixer_default_name(int i, char *buf, size_t cap) {
-    if (i == (int)IN_SPDIF) snprintf(buf, cap, "TV");
+    if (i == (int)IN_TV) snprintf(buf, cap, "TV");
     else if (i == (int)IN_USB) snprintf(buf, cap, "USB");
-    else snprintf(buf, cap, "Line %d", i - (int)IN_ADC0 + 1);
+    else snprintf(buf, cap, "Line %d", i - (int)IN_LINE0 + 1);
 }
 
 void mixer_defaults(mixer_state_t *m) {
@@ -76,6 +98,7 @@ void mixer_defaults(mixer_state_t *m) {
     for (int c = 0; c < (int)N_OUT; c++) m->out.trim_db[c] = 0.0f;
     m->ac3_drc = true;           // A/52: decoders apply the stream's compression by default
     m->lipsync_ms = 0.0f;
+    m->tv_src = TV_SRC_AUTO;
     m->prologic = PL_MODE_AUTO;  // decode Dolby Surround marked Dolby Digital stereo, like a receiver
     for (int c = 0; c < (int)N_OUT; c++) m->out.delay_ms[c] = 0.0f;
 }
@@ -85,7 +108,7 @@ void mixer_apply(void) {
         const mix_input_t *in = &mixer.in[i];
         // The digital input only while it plays (spdif.c): otherwise it is silent
         // anyway, and its meter should not show stray samples.
-        bool off = in->mute || (i == (int)IN_SPDIF && !mixer_in_present[i]);
+        bool off = in->mute || (i == (int)IN_TV && !mixer_in_present[i]);
         engine_params.in_gain[i] = off ? 0.0f : mixer_db_to_lin(in->gain_db);
     }
     engine_params.master = mixer.out.mute ? 0.0f : mixer_db_to_lin(mixer.out.gain_db);

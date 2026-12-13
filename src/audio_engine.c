@@ -57,10 +57,12 @@ spsc_t usb_rec_ring;
 #define OUT_MAX       0.99999988f       // 1 - 2^-23: largest value that fits int32 after scaling
 #define SNAP          1e-5f             // gains this close to their target snap to it
 #define DMX           0.70710678f       // USB record downmix: centre and surrounds at -3 dB
+#define TV_XFADE      (1.0f / 60.0f)    // TV input analogue <-> digital: 60 blocks = 20 ms
 
 // Engine-side current values: inputs, record (master) and each output (master x trim).
 static float cur_in[N_IN], cur_rec, cur_out[N_OUT];
 static float fade;
+static float tv_a;                      // TV input: analogue share (1) vs digital (0)
 static volatile bool faded_in;
 
 // Per-block scratch.
@@ -346,6 +348,11 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
         if (od[c] >= OUT_DELAY_FRAMES) od[c] = OUT_DELAY_FRAMES - 1u;
     }
 
+    // --- TV input: cross-fade between analogue (ADC 1) and digital ---
+    float tv_end = tv_a + (engine_params.tv_analog ? TV_XFADE : -TV_XFADE);
+    tv_end = tv_end > 1.0f ? 1.0f : (tv_end < 0.0f ? 0.0f : tv_end);
+    float tv_d = (tv_end - tv_a) * inv_n;
+
     // --- Per-block gain targets and interpolation steps ---
     for (uint32_t i = 0; i < N_IN; i++) {
         float tgt = smooth_to(cur_in[i], engine_params.in_gain[i]);
@@ -374,16 +381,20 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
         for (uint32_t i = 0; i < N_IN; i++) {
             cur_in[i] += in_d[i];
             float g = cur_in[i] * IN_SCALE, l, r;
-            if (i >= IN_ADC0 && i < IN_ADC0 + N_ADC) {
-                l = (float)hw_in[2 * (i - IN_ADC0)] * g;
-                r = (float)hw_in[2 * (i - IN_ADC0) + 1] * g;
-            } else if (i == IN_SPDIF) {
-                if (sp_on) {
-                    l = sp_blk[f][0] * cur_in[i];
-                    r = sp_blk[f][1] * cur_in[i];
-                } else {
-                    l = r = 0.0f;
-                }
+            if (i >= IN_LINE0 && i < IN_LINE0 + N_LINE) {
+                uint32_t k = 2u * (i - IN_LINE0 + ADC_LINE0);
+                l = (float)hw_in[k] * g;
+                r = (float)hw_in[k + 1u] * g;
+            } else if (i == IN_TV) {
+                tv_a += tv_d;
+                float gd = (1.0f - tv_a) * cur_in[i];
+                l = sp_on ? sp_blk[f][0] * gd : 0.0f;
+                r = sp_on ? sp_blk[f][1] * gd : 0.0f;
+#if HAVE_TV_ANALOGUE
+                float ga = tv_a * g;
+                l += (float)hw_in[2u * ADC_TV] * ga;
+                r += (float)hw_in[2u * ADC_TV + 1u] * ga;
+#endif
             } else if (play_ch) {
                 l = (float)usb_play_blk[f * 2] * g;
                 r = (float)usb_play_blk[f * 2 + 1] * g;
@@ -396,16 +407,16 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
             mix[OUT_FR] += r;
         }
         if (ac3_on) {
-            float g = cur_in[IN_SPDIF];
+            float g = cur_in[IN_TV] * (1.0f - tv_a);
             const float *a = ac3_blk[f];
             for (uint32_t c = 0; c < N_OUT; c++) {
                 float v = a[c] * g;
                 if (c >= OUT_C) mix[c] = v; else mix[c] += v;
             }
             float lfe = absf(a[OUT_LFE] * g), cc = absf(a[OUT_C] * g);
-            pk_in[IN_SPDIF][0] = maxf(pk_in[IN_SPDIF][0],
+            pk_in[IN_TV][0] = maxf(pk_in[IN_TV][0],
                                      maxf(maxf(absf(a[OUT_FL] * g), absf(a[OUT_SL] * g)), maxf(cc, lfe)));
-            pk_in[IN_SPDIF][1] = maxf(pk_in[IN_SPDIF][1],
+            pk_in[IN_TV][1] = maxf(pk_in[IN_TV][1],
                                      maxf(maxf(absf(a[OUT_FR] * g), absf(a[OUT_SR] * g)), maxf(cc, lfe)));
         } else {
             mix[OUT_C] = mix[OUT_LFE] = mix[OUT_SL] = mix[OUT_SR] = 0.0f;
@@ -443,6 +454,7 @@ static void __not_in_flash_func(process_block)(uint32_t rx_blk, uint32_t tx_blk)
 
     // --- Land exactly on the block-end values (no accumulated rounding) ---
     if (pl_run) pl_block_end(&pl);
+    tv_a = tv_end;
     for (uint32_t i = 0; i < N_IN; i++) cur_in[i] = in_end[i];
     cur_rec = rec_end;
     for (uint32_t c = 0; c < N_OUT; c++) cur_out[c] = out_end[c];
@@ -616,6 +628,7 @@ void engine_init(void) {
     for (uint32_t c = 0; c < N_OUT; c++) cur_out[c] = engine_params.master * engine_params.out_trim[c];
     fade = 0.0f;
     faded_in = false;
+    tv_a = engine_params.tv_analog ? 1.0f : 0.0f;
     iec_init(&iec, ac3_queue, AC3_QUEUE_BYTES);
     ac3_reset(&ac3);
     ac3_wr = ac3_rd = 0;

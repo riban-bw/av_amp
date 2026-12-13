@@ -45,15 +45,20 @@
 #ifndef AMP_ADCS
 #define AMP_ADCS              4
 #endif
-#define N_ADC                   ((uint32_t)(AMP_ADCS))   // stereo analogue inputs ("Line 1".."Line n")
+#define N_ADC                   ((uint32_t)(AMP_ADCS))   // stereo analogue inputs (ADC 1..n)
 #if AMP_ADCS < 0 || AMP_ADCS > 4
 #error "AMP_ADCS must be 0-4"
 #endif
-// Inputs, in order: 1 digital (ARC or optical), 2..N_ADC+1 the ADCs, then USB.
-#define IN_SPDIF                0u                  // input 1: digital (ARC or optical S/PDIF)
-#define IN_ADC0                 1u                  // inputs 2..: Line 1..N_ADC
-#define IN_USB                  (N_ADC + 1u)        // last input: USB playback
-#define N_IN                    (N_ADC + 2u)        // stereo mixer inputs
+// ADC 1 is the TV's analogue input; ADC 2.. are the line inputs.
+#define ADC_TV                  0u                  // ADC carrying the TV's analogue sound
+#define HAVE_TV_ANALOGUE        (AMP_ADCS >= 1)
+#define N_LINE                  (N_ADC ? N_ADC - 1u : 0u)   // line inputs ("Line 1".."Line n")
+#define ADC_LINE0               1u                  // ADC of Line 1
+// Inputs, in order: 1 TV (S/PDIF, HDMI ARC or analogue), 2..N_LINE+1 the lines, then USB.
+#define IN_TV                   0u                  // input 1: the TV
+#define IN_LINE0                1u                  // inputs 2..: Line 1..N_LINE
+#define IN_USB                  (N_LINE + 1u)       // last input: USB playback
+#define N_IN                    (N_LINE + 2u)       // stereo mixer inputs
 #define N_OUT                   (N_DAC * 2u)        // outputs, in this order:
 #define OUT_FL                  0u                  //   DAC 1 left: front left (and speaker amp)
 #define OUT_FR                  1u                  //   DAC 1 right: front right (and speaker amp)

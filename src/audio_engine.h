@@ -1,8 +1,9 @@
 // Core-1 audio engine: I2S ring + digital input + USB ring -> 5.1 mix -> 3 DAC
 // rings + USB ring, plus the Dolby Digital (AC-3) decoder for the digital input.
 //
-// Input IN_SPDIF (first) is the digital input (ARC or optical, whichever
-// spdif.c selects: decoded here and resampled to 48 kHz), IN_ADC0.. the
+// Input IN_TV (first) is the TV: the digital input (ARC or optical, whichever
+// spdif.c selects: decoded here and resampled to 48 kHz) or ADC 1 (its
+// analogue output), cross-faded when it changes; IN_LINE0.. the other
 // PCM1808s and IN_USB (last) USB playback: all stereo. Each input has a gain (incl. mute); the stereo inputs are
 // summed into the front pair. A Dolby Digital stream on S/PDIF is decoded to
 // 5.1 and feeds all six outputs through the S/PDIF input's gain. The master
@@ -33,7 +34,8 @@ typedef struct {
     float out_trim[N_OUT];            // per-output trim (speaker level), linear
     float out_ceil;                   // DAC ceiling, linear; 0 = none (full scale)
     uint8_t usb_mute;                 // USB can't follow the clocks: USB play is silent, record zeros
-    uint8_t sp_src;                   // digital input to play: 0 none, 1 + SP_OPT / SP_ARC (spdif.c)
+    uint8_t sp_src;                   // digital input to decode: 0 none, 1 + SP_OPT / SP_ARC (spdif.c)
+    uint8_t tv_analog;                // the TV input plays ADC 1 instead of the digital input
     uint8_t sp_gen;                   // changed by core 0 when it retunes that receiver: start over
     uint8_t ac3_drc;                  // apply the stream's dynamic range control
     uint8_t pl_mode;                  // Pro Logic: engine_pl_mode_t

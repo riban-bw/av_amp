@@ -12,7 +12,8 @@
 #include "hardware/flash.h"
 
 #define SETTINGS_MAGIC    0x584D4950u   // "PIMX"
-#define SETTINGS_VERSION  13u   // 11: S/PDIF is input 1, delays; 12: blanking, meters, 16-byte names; 13: Pro Logic
+#define SETTINGS_VERSION  14u   // 11: S/PDIF is input 1, delays; 12: blanking, meters, 16-byte names; 13: Pro Logic;
+                                // 14: TV input sources (ADC 1 is the TV's analogue input)
 #define SAVE_DELAY_MS     3000u
 // Erasing flash blocks interrupts on core 0 for ~50 ms, which would drop USB
 // audio packets (I2S audio on core 1 is unaffected). While USB audio streams,
@@ -96,6 +97,7 @@ bool settings_load(void) {
             if (!(d >= 0.0f && d <= (float)OUT_DELAY_MAX_MS)) mixer.out.delay_ms[c] = 0.0f;
         }
         if (mixer.prologic > PL_MODE_ON) mixer.prologic = PL_MODE_AUTO;
+        if (mixer.tv_src >= TV_SRC_N || (mixer.tv_src == TV_SRC_ANALOGUE && !HAVE_TV_ANALOGUE)) mixer.tv_src = TV_SRC_AUTO;
         if (!(mixer.lipsync_ms >= 0.0f && mixer.lipsync_ms <= (float)LIPSYNC_MAX_MS)) mixer.lipsync_ms = 0.0f;
         return true;
     }

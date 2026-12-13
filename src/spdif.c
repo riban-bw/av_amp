@@ -96,8 +96,10 @@ void spdif_init(void) {
     }
     st.state = SPDIF_NONE;
     st.src = -1;
+    st.play = TV_PLAY_NONE;
     engine_params.sp_src = 0;
-    mixer_in_present[IN_SPDIF] = false;
+    engine_params.tv_analog = 0;
+    mixer_in_present[IN_TV] = false;
     poll_at = get_absolute_time();
 }
 
@@ -108,7 +110,8 @@ void spdif_task(void) {
         poll_input(n);
         st.signal[n] = in[n].present;
     }
-    int src = in[SP_ARC].present ? (int)SP_ARC : (in[SP_OPT].present ? (int)SP_OPT : -1);
+    tv_play_t want = tv_choose((tv_src_t)mixer.tv_src, in[SP_OPT].present, in[SP_ARC].present, HAVE_TV_ANALOGUE);
+    int src = want == TV_PLAY_SPDIF ? (int)SP_OPT : want == TV_PLAY_HDMI ? (int)SP_ARC : -1;
     if (src != st.src) {
         st.src = src;
         st.switches++;
@@ -120,8 +123,18 @@ void spdif_task(void) {
     st.fs = run ? engine_sp.fs : 0;
     st.ppm = run ? engine_sp.ppm : 0.0f;
     st.errors = engine_sp.parity_errors + engine_sp.sync_losses;
-    if (mixer_in_present[IN_SPDIF] != run) {
-        mixer_in_present[IN_SPDIF] = run;
+    // Analogue plays when chosen, and in auto until the digital input runs.
+    bool analogue = want == TV_PLAY_ANALOGUE ||
+                    (HAVE_TV_ANALOGUE && mixer.tv_src == TV_SRC_AUTO && src >= 0 && !run);
+    engine_params.tv_analog = analogue;
+    tv_play_t play = run ? want : (analogue ? TV_PLAY_ANALOGUE : TV_PLAY_NONE);
+    if (play != st.play) {
+        st.play = play;
+        printf("tv: plays %s\n", mixer_tv_play_name(play));
+    }
+    bool present = play != TV_PLAY_NONE;
+    if (mixer_in_present[IN_TV] != present) {
+        mixer_in_present[IN_TV] = present;
         mixer_apply();
         if (run) printf("spdif: %s at %lu Hz (%+.0f ppm)\n", spdif_src_name(src), (unsigned long)st.fs, (double)st.ppm);
     }
